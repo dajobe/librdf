@@ -95,6 +95,13 @@ librdf_free_serializer_factory(librdf_serializer_factory *factory)
 }
 
 
+static void
+librdf_serializer_factory_free_handler(void *data)
+{
+  librdf_free_serializer_factory((librdf_serializer_factory *)data);
+}
+
+
 /**
  * librdf_serializer_register_factory:
  * @world: redland world object
@@ -124,7 +131,8 @@ librdf_serializer_register_factory(librdf_world *world,
 #endif
 
   if(!world->serializers) {
-    world->serializers = raptor_new_sequence((raptor_data_free_handler)librdf_free_serializer_factory, NULL);
+    world->serializers =
+      raptor_new_sequence(librdf_serializer_factory_free_handler, NULL);
 
     if(!world->serializers)
       goto oom;

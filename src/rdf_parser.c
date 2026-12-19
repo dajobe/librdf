@@ -91,6 +91,13 @@ librdf_free_parser_factory(librdf_parser_factory *factory)
 }
 
 
+static void
+librdf_parser_factory_free_handler(void *data)
+{
+  librdf_free_parser_factory((librdf_parser_factory *)data);
+}
+
+
 /**
  * librdf_parser_register_factory:
  * @world: redland world object
@@ -120,7 +127,8 @@ librdf_parser_register_factory(librdf_world *world,
 #endif
 
   if(!world->parsers) {
-    world->parsers = raptor_new_sequence((raptor_data_free_handler)librdf_free_parser_factory, NULL);
+    world->parsers = raptor_new_sequence(librdf_parser_factory_free_handler,
+                                         NULL);
 
     if(!world->parsers)
       goto oom;

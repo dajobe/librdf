@@ -102,6 +102,13 @@ librdf_free_model_factory(librdf_model_factory* factory)
 }
 
 
+static void
+librdf_model_factory_free_handler(void* data)
+{
+  librdf_free_model_factory((librdf_model_factory*)data);
+}
+
+
 /**
  * librdf_model_register_factory:
  * @world: redland world object
@@ -128,7 +135,8 @@ librdf_model_register_factory(librdf_world *world,
 #endif
 
   if(!world->models) {
-    world->models = raptor_new_sequence((raptor_data_free_handler)librdf_free_model_factory, NULL);
+    world->models = raptor_new_sequence(librdf_model_factory_free_handler,
+                                        NULL);
 
     if(!world->models)
       goto oom;
@@ -1503,6 +1511,13 @@ librdf_model_get_storage(librdf_model *model)
 }
 
 
+static void
+librdf_model_statement_free_handler(void* context)
+{
+  librdf_free_statement((librdf_statement*)context);
+}
+
+
 /**
  * librdf_model_find_statements_in_context:
  * @model: #librdf_model object
@@ -1547,7 +1562,8 @@ librdf_model_find_statements_in_context(librdf_model* model, librdf_statement* s
 
   librdf_stream_add_map(stream,
                         &librdf_stream_statement_find_map,
-                        (librdf_stream_map_free_context_handler)&librdf_free_statement, (void*)statement);
+                        &librdf_model_statement_free_handler,
+                        (void*)statement);
 
   return stream;
 }
