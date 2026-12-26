@@ -117,23 +117,23 @@ DISTCLEANFILES += \
 filtered_rdf_log.h
 
 CLEANFILES += README \
-pod2htm*
+filtered_rdf_log.h.tmp redland.3.pod2man redland.3.tmp
 
-$(builddir)/filtered_rdf_log.h: $(top_srcdir)/src/rdf_log.h $(srcdir)/../scripts/fix-gtkdoc-header.pl
-	$(PERL) $(srcdir)/../scripts/fix-gtkdoc-header.pl < $< > $@
+$(builddir)/filtered_rdf_log.h: $(top_srcdir)/src/rdf_log.h $(top_srcdir)/scripts/fix-gtkdoc-header.py
+	$(PYTHON3) $(top_srcdir)/scripts/fix-gtkdoc-header.py < $< > $@.tmp
+	mv $@.tmp $@
 
-# Create some text files from HTML sources
-LYNX=lynx
-LYNXARGS=-dump -nolist
-
+# Create text files from HTML sources
+PANDOC=pandoc
 
 if MAINTAINER_MODE
 redland.3: redland.pod
 	pod2man --section=3 --center="Redland RDF Application Framework" \
-	--release="`date +%d-%b-%Y`" --date="@PACKAGE@ @PACKAGE_VERSION@" $< | \
+	--release="`date +%d-%b-%Y`" --date="@PACKAGE@ @PACKAGE_VERSION@" $< > $@.pod2man
 	sed -e "s;REDLAND_VERSION_STRING;@PACKAGE_VERSION@;" \
-	    -e 's;^Redland Resource;redland \\- Resource;' > $@
-	rm -f pod2htm*
+	    -e 's;^Redland Resource;redland \\- Resource;' $@.pod2man > $@.tmp
+	rm -f $@.pod2man
+	mv $@.tmp $@
 else
 redland.3: redland.pod
 	@echo "Creating fake $@ since maintainer mode is not enabled"
@@ -142,10 +142,10 @@ redland.3: redland.pod
 endif
 
 README: README.html
-	$(LYNX) $(LYNXARGS) $< > $@
+	$(PANDOC) --from=html --to=plain --wrap=auto --columns=80 --output=$@ $<
 
 if MAINTAINER_MODE
-redland-changes.xml: $(srcdir)/redland-changes.tsv $(srcdir)/../scripts/process-changes.pl
-	$(PERL) $(srcdir)/../scripts/process-changes.pl --package redland --docbook-xml $@ "Redland librdf" $(srcdir)/redland-changes.tsv
+redland-changes.xml: $(srcdir)/redland-changes.tsv $(top_srcdir)/scripts/process-changes.py
+	$(PYTHON3) $(top_srcdir)/scripts/process-changes.py --package redland --docbook-xml $@ "Redland librdf" $(srcdir)/redland-changes.tsv
 
 endif

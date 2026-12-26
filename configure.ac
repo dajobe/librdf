@@ -121,7 +121,6 @@ LTDL_INIT([convenience])
 # Find a tar command for 'make dist'
 AC_CHECK_PROGS(TAR, gnutar gtar tar)
 
-AC_CHECK_PROGS(PERL, perl)
 AC_CHECK_PROGS(PYTHON3, python3 python)
 # Gnome
 PKG_PROG_PKG_CONFIG

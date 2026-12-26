@@ -65,10 +65,9 @@ gtk-doc.make \
 redland.pc.in
 
 if MAINTAINER_MODE
-# Create some text files from HTML sources
-LYNX=lynx
-
-HTML_TO_TEXT=TERM=vt100 $(LYNX) -dump $< | sed -e 's,file://localhost.*librdf/,,' > $@
+# Create text files from HTML sources
+PANDOC=pandoc
+HTML_TO_TEXT=$(PANDOC) --from=html --to=plain --wrap=auto --columns=80 --output=$@ $<
 
 SUFFIXES = .html .txt
 
@@ -84,12 +83,12 @@ NEWS: NEWS.html
 TODO: TODO.html
 	$(HTML_TO_TEXT)
 
-HACKING.html: HACKING.md $(top_srcdir)/scripts/markdown-to-html.pl
-	$(PERL) $(top_srcdir)/scripts/markdown-to-html.pl $<  $@
+HACKING.html: HACKING.md $(top_srcdir)/scripts/markdown-to-html.py
+	PANDOC="$(PANDOC)" $(PYTHON3) $(top_srcdir)/scripts/markdown-to-html.py $< $@
 
 endif
 
 @SET_MAKE@
 
 install-data-hook:
-	$(PERL) $(srcdir)/scripts/touch-mtime.pl $(srcdir)/Redland.i $(DESTDIR)$(pkgdatadir)/Redland.i
+	touch -r $(srcdir)/Redland.i $(DESTDIR)$(pkgdatadir)/Redland.i

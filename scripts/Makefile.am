@@ -21,7 +21,6 @@
 
 EXTRA_DIST= \
 fix-groff-xhtml.py \
-markdown-to-html.pl \
-process-changes.pl \
-touch-mtime.pl \
-fix-gtkdoc-header.pl
+fix-gtkdoc-header.py \
+markdown-to-html.py \
+process-changes.py
