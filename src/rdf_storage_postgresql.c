@@ -1048,8 +1048,8 @@ librdf_storage_postgresql_node_hash(librdf_storage* storage,
                      PQerrorMessage(handle));
         }
 
-        query = LIBRDF_MALLOC(char*, strlen(create_resource) + 20 + nodelen +
-                              strlen(on_conflict) + 1);
+        query = LIBRDF_MALLOC(char*, strlen(create_resource) + 20 +
+                              strlen(escaped_uri) + strlen(on_conflict) + 1);
         if(query) {
           sprintf(query, create_resource, hash, escaped_uri, on_conflict);
           if((res=PQexec(handle, query))) {
@@ -1223,8 +1223,8 @@ librdf_storage_postgresql_node_hash(librdf_storage* storage,
                      PQerrorMessage(handle));
         }
 
-        query = LIBRDF_MALLOC(char*, strlen(create_bnode) + 20 + nodelen +
-                              strlen(on_conflict) + 1);
+        query = LIBRDF_MALLOC(char*, strlen(create_bnode) + 20 +
+                              strlen(escaped_name) + strlen(on_conflict) + 1);
         if(query) {
           sprintf(query, create_bnode, hash, escaped_name, on_conflict);
           if((res=PQexec(handle, query))) {
