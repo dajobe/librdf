@@ -1754,10 +1754,14 @@ librdf_storage_hashes_sync(librdf_storage *storage)
 {
   librdf_storage_hashes_instance* context=(librdf_storage_hashes_instance*)storage->instance;
   int i;
-  
-  for(i=0; i<context->hash_count; i++)
-    librdf_hash_sync(context->hashes[i]);
-  return 0;
+  int rc = 0;
+
+  for(i=0; i<context->hash_count; i++) {
+    if(librdf_hash_sync(context->hashes[i]))
+      rc = 1;
+  }
+
+  return rc;
 }
 
 

@@ -590,7 +590,12 @@ librdf_serializer_serialize_stream_to_file(librdf_serializer* serializer,
   
   status=librdf_serializer_serialize_stream_to_file_handle(serializer, fh, 
                                                            base_uri, stream);
-  fclose(fh);
+  /* a full disk may only show up when the last of the output is written */
+  if(ferror(fh))
+    status = 1;
+  if(fclose(fh))
+    status = 1;
+
   return status;
 }
 
@@ -629,7 +634,12 @@ librdf_serializer_serialize_model_to_file(librdf_serializer* serializer,
   
   status=librdf_serializer_serialize_model_to_file_handle(serializer, fh, 
                                                           base_uri, model);
-  fclose(fh);
+  /* a full disk may only show up when the last of the output is written */
+  if(ferror(fh))
+    status = 1;
+  if(fclose(fh))
+    status = 1;
+
   return status;
 }
 
@@ -1146,8 +1156,32 @@ main(int argc, char *argv[])
     return 1;
   }
   unlink(FILENAME);
-  
+
   librdf_free_stream(stream);
+
+
+#ifndef WIN32
+#define FULL_FILENAME "/dev/full"
+  if(!access(FULL_FILENAME, W_OK)) {
+    fprintf(stderr, "%s: Serializing to a full device\n", program);
+
+    if(!librdf_serializer_serialize_model_to_file(serializer, FULL_FILENAME,
+                                                  NULL, model)) {
+      fprintf(stderr, "%s: Serialising model to %s did not fail\n", program,
+              FULL_FILENAME);
+      return 1;
+    }
+
+    stream = librdf_model_as_stream(model);
+    if(!librdf_serializer_serialize_stream_to_file(serializer, FULL_FILENAME,
+                                                   NULL, stream)) {
+      fprintf(stderr, "%s: Serialising stream to %s did not fail\n", program,
+              FULL_FILENAME);
+      return 1;
+    }
+    librdf_free_stream(stream);
+  }
+#endif
 
 
   librdf_free_serializer(serializer); serializer=NULL;

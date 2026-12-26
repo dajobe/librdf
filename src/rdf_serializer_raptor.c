@@ -212,7 +212,12 @@ librdf_serializer_raptor_serialize_stream_to_file_handle(void *context,
     librdf_stream_next(stream);
   }
 
-  raptor_serializer_serialize_end(scontext->rdf_serializer);
+  if(raptor_serializer_serialize_end(scontext->rdf_serializer))
+    rc = 1;
+
+  /* not every raptor serializer reports a failed write */
+  if(ferror(handle))
+    rc = 1;
 
   return rc;
 }
@@ -288,7 +293,8 @@ librdf_serializer_raptor_serialize_stream_to_counted_string(void *context,
       break;
     librdf_stream_next(stream);
   }
-  raptor_serializer_serialize_end(scontext->rdf_serializer);
+  if(raptor_serializer_serialize_end(scontext->rdf_serializer))
+    rc = 1;
 
   /* raptor2 raptor_serialize_start_to_iostream() does not take
    * ownership of iostream 
@@ -369,7 +375,8 @@ librdf_serializer_raptor_serialize_stream_to_iostream(void *context,
       break;
     librdf_stream_next(stream);
   }
-  raptor_serializer_serialize_end(scontext->rdf_serializer);
+  if(raptor_serializer_serialize_end(scontext->rdf_serializer))
+    rc = 1;
 
   /* raptor1 raptor_serialize_start_to_iostream() does not take
    * ownership of iostr

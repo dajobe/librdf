@@ -546,6 +546,10 @@ librdf_query_results_to_file_handle2(librdf_query_results *query_results,
 
   raptor_free_iostream(iostr);
 
+  /* not every results formatter reports a failed write */
+  if(ferror(handle))
+    status = 1;
+
   return status;
 }
 
@@ -639,7 +643,12 @@ librdf_query_results_to_file2(librdf_query_results *query_results,
   status = librdf_query_results_to_file_handle2(query_results, fh, 
                                                 name, mime_type,
                                                 format_uri, base_uri);
-  fclose(fh);
+  /* a full disk may only show up when the last of the output is written */
+  if(ferror(fh))
+    status = 1;
+  if(fclose(fh))
+    status = 1;
+
   return status;
 }
 
