@@ -689,15 +689,24 @@ end:
 }
 
 
-static char *
-librdf_storage_virtuoso_icontext2string(librdf_storage *storage, 
+/*
+ * librdf_storage_virtuoso_icontext2string - Get the graph name for a context
+ * @storage: the storage
+ * @node: context node or NULL for the store's own graph
+ *
+ * The result belongs to @node or to @storage and must not be freed.
+ *
+ * Return value: shared string or NULL if @node is not a URI
+ */
+static const char *
+librdf_storage_virtuoso_icontext2string(librdf_storage *storage,
                                         librdf_node *node)
 {
   librdf_storage_virtuoso_instance* context;
   context = (librdf_storage_virtuoso_instance*)storage->instance;
 
   if(node)
-    return(char *)librdf_uri_as_string(librdf_node_get_uri(node));
+    return (const char*)librdf_uri_as_string(librdf_node_get_uri(node));
   else
     return context->model_name;
 }
@@ -1483,7 +1492,8 @@ librdf_storage_virtuoso_context_add_statements(librdf_storage* storage,
 
 
 static int
-BindCtxt(librdf_storage* storage, librdf_storage_virtuoso_connection *handle, SQLUSMALLINT col, char *data, SQLLEN *ind)
+BindCtxt(librdf_storage* storage, librdf_storage_virtuoso_connection *handle,
+         SQLUSMALLINT col, const char *data, SQLLEN *ind)
 {
   SQLUINTEGER ulen;
   int rc;
@@ -1707,7 +1717,7 @@ librdf_storage_virtuoso_context_add_statement_helper(librdf_storage* storage,
   char *subject = NULL;
   char *predicate = NULL;
   char *object = NULL;
-  char *ctxt_node = NULL;
+  const char *ctxt_node = NULL;
   librdf_node* nsubject = NULL;
   librdf_node* npredicate = NULL;
   librdf_node* nobject = NULL;
@@ -1971,7 +1981,7 @@ librdf_storage_virtuoso_context_remove_statement(librdf_storage* storage,
   char *subject = NULL;
   char *predicate = NULL;
   char *object = NULL;
-  char *ctxt_node = NULL;
+  const char *ctxt_node = NULL;
   librdf_node* nsubject = NULL;
   librdf_node* npredicate = NULL;
   librdf_node* nobject = NULL;
@@ -2084,8 +2094,6 @@ end:
   SQLFreeStmt(handle->hstmt, SQL_RESET_PARAMS);
   if(query)
     LIBRDF_FREE(char*, query);
-  if(ctxt_node)
-    LIBRDF_FREE(char*, ctxt_node);
   if(subject)
     LIBRDF_FREE(char*, subject);
   if(predicate)
