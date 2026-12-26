@@ -43,7 +43,7 @@
 /**
  * SECTION:stream
  * @section_id: redland-stream
- * @title: Stream of triples (librdf_statement)
+ * @title: Stream of triples (librdf_stream)
  * @short_description: Sequence of RDF Triples.
  *
  * Iterate a sequence of RDF triples from some object.
