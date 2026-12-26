@@ -1,0 +1,151 @@
+name: Release CI
+
+# Run by hand only, from the Actions tab or with
+# gh workflow run release-ci.yml --ref BRANCH
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  distcheck:
+    name: Distribution check
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      # groff generates the HTML manual page and pandoc generates the text
+      # files in the tarball. MySQL is left out, since the MySQL store does
+      # not compile with MySQL 8.
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            autoconf \
+            automake \
+            bison \
+            build-essential \
+            flex \
+            groff \
+            gtk-doc-tools \
+            libcurl4-gnutls-dev \
+            libdb-dev \
+            libltdl-dev \
+            libmhash-dev \
+            libmpfr-dev \
+            libpcre2-dev \
+            libpq-dev \
+            libsqlite3-dev \
+            libtool \
+            libxml2-dev \
+            libxslt1-dev \
+            libyajl-dev \
+            pandoc \
+            pkg-config \
+            python3
+
+      # rdf_parser_test fails with the Raptor 2.0.16 in Ubuntu
+      - name: Install Raptor and Rasqal master
+        run: .github/scripts/install-deps.sh
+
+      - name: Configure
+        run: ./autogen.sh --enable-gtk-doc --with-mysql=no
+
+      - name: Build
+        run: make
+
+      - name: Check that make dist rejects bad man page HTML
+        run: |
+          page=utils/rdfproc.html
+          mkdir fake
+          printf '#!/bin/sh\nexit 0\n' > fake/empty
+          printf '#!/bin/sh\nexit 1\n' > fake/fail
+          chmod +x fake/empty fake/fail
+          for groff in empty fail; do
+            rm -f "$page"
+            if make dist GROFF="$PWD/fake/$groff" >dist.log 2>&1; then
+              echo "make dist accepted the $groff groff" >&2
+              exit 1
+            fi
+            grep -F 'rdfproc.html] Error' dist.log || { cat dist.log; exit 1; }
+            if test -e "$page"; then
+              echo "make dist left $page with the $groff groff" >&2
+              exit 1
+            fi
+          done
+          for stub in '' '<html><body><p>Copyright only</p></body></html>'; do
+            echo "$stub" > "$page"
+            if make dist >dist.log 2>&1; then
+              echo "make dist accepted a stub in $page" >&2
+              exit 1
+            fi
+            grep -F "$page: missing DESCRIPTION section" dist.log || { cat dist.log; exit 1; }
+          done
+          rm -rf "$page" fake dist.log
+
+      - name: Distribution check
+        run: make distcheck DISTCHECK_CONFIGURE_FLAGS="--enable-gtk-doc --with-mysql=no"
+
+      - name: Upload source tarball
+        uses: actions/upload-artifact@v7
+        with:
+          name: source-tarball
+          path: redland-*.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  tarball:
+    name: Build from tarball
+    needs: distcheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Download source tarball
+        uses: actions/download-artifact@v8
+        with:
+          name: source-tarball
+
+      # No groff, pandoc or gtk-doc: the files in the tarball must be used
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential \
+            libdb-dev \
+            libpq-dev \
+            libraptor2-dev \
+            librasqal3-dev \
+            libsqlite3-dev \
+            pkg-config
+
+      # The runner image may have some of the tools already
+      - name: Hide the documentation tools
+        run: |
+          mkdir hide
+          for tool in groff pandoc perl python python3 gtkdoc-scan gtkdoc-mkdb; do
+            printf '#!/bin/sh\necho "%s must not be used" >&2\nexit 1\n' "$tool" > "hide/$tool"
+            chmod +x "hide/$tool"
+          done
+          echo "$PWD/hide" >> "$GITHUB_PATH"
+
+      - name: Extract source tarball
+        run: |
+          mkdir tarball
+          tar -xzf redland-*.tar.gz -C tarball --strip-components=1
+
+      - name: Configure
+        working-directory: tarball
+        run: ./configure --prefix="$PWD/../install" --with-mysql=no
+
+      - name: Build
+        working-directory: tarball
+        run: make
+
+      - name: Install
+        working-directory: tarball
+        run: make install

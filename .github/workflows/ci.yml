@@ -1,0 +1,125 @@
+name: CI
+
+# The weekly run finds Raptor and Rasqal changes that break Redland.
+on:
+  push:
+    branches:
+      - master
+  pull_request:
+    branches:
+      - master
+  schedule:
+    - cron: '43 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # MySQL is left out, since the MySQL store does not compile with MySQL 8
+  PACKAGES: >-
+    autoconf
+    automake
+    build-essential
+    clang
+    gtk-doc-tools
+    libdb-dev
+    libltdl-dev
+    libpq-dev
+    libsqlite3-dev
+    libtool
+    pkg-config
+    python3
+  # Needed to build Raptor and Rasqal
+  DEPS_PACKAGES: >-
+    bison
+    flex
+    libcurl4-gnutls-dev
+    libmhash-dev
+    libmpfr-dev
+    libpcre2-dev
+    libxml2-dev
+    libxslt1-dev
+    libyajl-dev
+
+jobs:
+  # These use Raptor master because rdf_parser_test fails with the Raptor
+  # 2.0.16 in Ubuntu, which reads uninitialised memory when parsing Turtle
+  # from a string.
+  test:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: GCC, Raptor and Rasqal master
+            compiler: gcc
+          - name: Clang, Raptor and Rasqal master
+            compiler: clang
+
+    env:
+      CC: ${{ matrix.compiler }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          # shellcheck disable=SC2086
+          sudo apt-get install -y --no-install-recommends \
+            $PACKAGES $DEPS_PACKAGES
+
+      - name: Install Raptor and Rasqal master
+        run: .github/scripts/install-deps.sh
+
+      - name: Configure
+        run: ./autogen.sh --disable-gtk-doc --with-mysql=no
+
+      - name: Build
+        run: make
+
+      - name: Test
+        run: make check VERBOSE=1
+
+  gtk-doc:
+    name: Documentation (gtk-doc)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          # shellcheck disable=SC2086
+          sudo apt-get install -y --no-install-recommends \
+            $PACKAGES libraptor2-dev librasqal3-dev
+
+      - name: Configure with gtk-doc
+        run: ./autogen.sh --enable-gtk-doc --with-mysql=no
+
+      - name: Build
+        run: make
+
+      # GTK-Doc gives a section with no SECTION comment its file name as
+      # the title and no introduction, without any warning.
+      - name: Check the API section titles
+        run: |
+          sections=$(sed -n 's,^<FILE>\(.*\)</FILE>,\1,p' docs/redland-sections.txt)
+          status=0
+          for section in $sections; do
+            test "$section" = unused && continue
+            page="docs/html/redland-$(echo "$section" | tr _ -).html"
+            if ! grep -q "<title>" "$page" || grep -q "<title>$section:" "$page"; then
+              echo "$page: missing title" >&2
+              status=1
+            fi
+          done
+          exit $status
