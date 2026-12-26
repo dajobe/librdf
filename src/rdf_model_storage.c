@@ -508,6 +508,13 @@ librdf_model_storage_context_serialize(librdf_model* model,
 }
 
 
+static void
+librdf_model_storage_statement_free_handler(void* context)
+{
+  librdf_free_statement((librdf_statement*)context);
+}
+
+
 /**
  * librdf_model_storage_find_statements_in_context:
  * @model: #librdf_model object
@@ -551,7 +558,8 @@ librdf_model_storage_find_statements_in_context(librdf_model* model,
 
   librdf_stream_add_map(stream,
                         &librdf_stream_statement_find_map,
-                        (librdf_stream_map_free_context_handler)&librdf_free_statement, (void*)statement);
+                        &librdf_model_storage_statement_free_handler,
+                        (void*)statement);
 
   return stream;
 }

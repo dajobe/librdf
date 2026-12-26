@@ -187,6 +187,13 @@ librdf_free_storage_factory(librdf_storage_factory* factory)
 }
 
 
+static void
+librdf_storage_factory_free_handler(void* data)
+{
+  librdf_free_storage_factory((librdf_storage_factory*)data);
+}
+
+
 #ifdef MODULAR_LIBRDF
 
 static int
@@ -365,7 +372,8 @@ librdf_storage_register_factory(librdf_world* world,
 #endif
 
   if(!world->storages) {
-    world->storages = raptor_new_sequence((raptor_data_free_handler)librdf_free_storage_factory, NULL);
+    world->storages = raptor_new_sequence(librdf_storage_factory_free_handler,
+                                          NULL);
 
     if(!world->storages)
       goto failed;
@@ -1767,6 +1775,13 @@ librdf_storage_sync(librdf_storage* storage)
 }
 
 
+static void
+librdf_storage_statement_free_handler(void* context)
+{
+  librdf_free_statement((librdf_statement*)context);
+}
+
+
 /**
  * librdf_storage_find_statements_in_context:
  * @storage: #librdf_storage object
@@ -1805,7 +1820,8 @@ librdf_storage_find_statements_in_context(librdf_storage* storage, librdf_statem
 
   librdf_stream_add_map(stream, 
                         &librdf_stream_statement_find_map,
-                        (librdf_stream_map_free_context_handler)&librdf_free_statement, (void*)statement);
+                        &librdf_storage_statement_free_handler,
+                        (void*)statement);
 
   return stream;
 }

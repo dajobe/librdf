@@ -164,6 +164,14 @@ librdf_storage_list_node_equals(librdf_storage_list_node *first,
 
 
 static int
+librdf_storage_list_node_equals_handler(void *first, void *second)
+{
+  return librdf_storage_list_node_equals((librdf_storage_list_node *)first,
+                                         (librdf_storage_list_node *)second);
+}
+
+
+static int
 librdf_storage_list_open(librdf_storage* storage, librdf_model* model)
 {
   librdf_storage_list_instance* context=(librdf_storage_list_instance*)storage->instance;
@@ -183,7 +191,7 @@ librdf_storage_list_open(librdf_storage* storage, librdf_model* model)
   }
 
   librdf_list_set_equals(context->list, 
-                         (int (*)(void*, void*))&librdf_storage_list_node_equals);
+                         &librdf_storage_list_node_equals_handler);
 
   return 0;
 }
@@ -427,6 +435,13 @@ librdf_storage_list_serialise_finished(void* context)
 }
 
 
+static void
+librdf_storage_list_statement_free_handler(void* context)
+{
+  librdf_free_statement((librdf_statement*)context);
+}
+
+
 /**
  * librdf_storage_list_find_statements:
  * @storage: the storage
@@ -453,7 +468,7 @@ librdf_storage_list_find_statements(librdf_storage* storage, librdf_statement* s
   stream=librdf_storage_list_serialise(storage);
   if(stream) {
     if(librdf_stream_add_map(stream, &librdf_stream_statement_find_map,
-                             (librdf_stream_map_free_context_handler)&librdf_free_statement,
+                             &librdf_storage_list_statement_free_handler,
                              (void*)statement)) {
       /* error - stream_add_map failed */
       librdf_free_stream(stream);

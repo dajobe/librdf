@@ -286,15 +286,40 @@ librdf_digest_sha1_get_digest(SHA1Context *c)
 }
 
 static void
+librdf_digest_sha1_init_handler(void *context)
+{
+  SHA1Init((SHA1Context *)context);
+}
+
+static void
+librdf_digest_sha1_update_handler(void *context, const unsigned char *data,
+                                  size_t len)
+{
+  SHA1Update((SHA1Context *)context, data, len);
+}
+
+static void
+librdf_digest_sha1_final_handler(void *context)
+{
+  SHA1Final((SHA1Context *)context);
+}
+
+static unsigned char *
+librdf_digest_sha1_get_digest_handler(void *context)
+{
+  return librdf_digest_sha1_get_digest((SHA1Context *)context);
+}
+
+static void
 librdf_digest_sha1_register_factory(librdf_digest_factory *factory) 
 {
   factory->context_length = sizeof(SHA1Context);
   factory->digest_length = SHA1_DIGEST_LENGTH;
 
-  factory->init  = (void (*)(void *))SHA1Init;
-  factory->update = (void (*)(void *, const unsigned char*, size_t))SHA1Update;
-  factory->final = (void (*)(void *))SHA1Final;
-  factory->get_digest  = (unsigned char *(*)(void *))librdf_digest_sha1_get_digest;
+  factory->init  = librdf_digest_sha1_init_handler;
+  factory->update = librdf_digest_sha1_update_handler;
+  factory->final = librdf_digest_sha1_final_handler;
+  factory->get_digest  = librdf_digest_sha1_get_digest_handler;
 }
 
 /**

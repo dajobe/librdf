@@ -331,15 +331,40 @@ librdf_digest_md5_get_digest(struct MD5Context *c)
 }
 
 static void
+librdf_digest_md5_init_handler(void *context)
+{
+  MD5Init((struct MD5Context *)context);
+}
+
+static void
+librdf_digest_md5_update_handler(void *context, const unsigned char *buf,
+                                 size_t len)
+{
+  MD5Update((struct MD5Context *)context, buf, len);
+}
+
+static void
+librdf_digest_md5_final_handler(void *context)
+{
+  MD5Final((struct MD5Context *)context);
+}
+
+static unsigned char *
+librdf_digest_md5_get_digest_handler(void *context)
+{
+  return librdf_digest_md5_get_digest((struct MD5Context *)context);
+}
+
+static void
 librdf_digest_md5_register_factory(librdf_digest_factory *factory) 
 {
   factory->context_length = sizeof(struct MD5Context);
   factory->digest_length = 16;
 
-  factory->init  = (void (*)(void *))MD5Init;
-  factory->update = (void (*)(void *, const unsigned char*, size_t))MD5Update;
-  factory->final = (void (*)(void *))MD5Final;
-  factory->get_digest  = (unsigned char *(*)(void *))librdf_digest_md5_get_digest;
+  factory->init  = librdf_digest_md5_init_handler;
+  factory->update = librdf_digest_md5_update_handler;
+  factory->final = librdf_digest_md5_final_handler;
+  factory->get_digest  = librdf_digest_md5_get_digest_handler;
 }
 
 /**

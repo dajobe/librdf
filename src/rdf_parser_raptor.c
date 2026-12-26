@@ -162,6 +162,13 @@ librdf_parser_raptor_terminate(void *context)
 }
 
 
+static void
+librdf_parser_raptor_uri_free_handler(void *data)
+{
+  librdf_free_uri((librdf_uri *)data);
+}
+
+
 /*
  * librdf_parser_raptor_new_statement_handler - helper callback function for raptor RDF when a new triple is asserted
  * @context: context for callback
@@ -451,7 +458,8 @@ librdf_parser_raptor_parse_file_handle_as_stream(void *context,
   if(pcontext->nspace_uris)
     raptor_free_sequence(pcontext->nspace_uris);
 
-  pcontext->nspace_uris = raptor_new_sequence((raptor_data_free_handler)librdf_free_uri, NULL);
+  pcontext->nspace_uris =
+    raptor_new_sequence(librdf_parser_raptor_uri_free_handler, NULL);
   if(!pcontext->nspace_uris)
     goto oom;
 
@@ -618,7 +626,8 @@ librdf_parser_raptor_parse_as_stream_common(void *context, librdf_uri *uri,
   if(pcontext->nspace_uris)
     raptor_free_sequence(pcontext->nspace_uris);
 
-  pcontext->nspace_uris = raptor_new_sequence((raptor_data_free_handler)librdf_free_uri, NULL);
+  pcontext->nspace_uris =
+    raptor_new_sequence(librdf_parser_raptor_uri_free_handler, NULL);
   if(!pcontext->nspace_uris)
     goto oom;
 
@@ -899,7 +908,8 @@ librdf_parser_raptor_parse_into_model_common(void *context,
   if(pcontext->nspace_uris)
     raptor_free_sequence(pcontext->nspace_uris);
 
-  pcontext->nspace_uris = raptor_new_sequence((raptor_data_free_handler)librdf_free_uri, NULL);
+  pcontext->nspace_uris =
+    raptor_new_sequence(librdf_parser_raptor_uri_free_handler, NULL);
   if(!pcontext->nspace_uris)
     goto oom;
 
