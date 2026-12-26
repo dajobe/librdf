@@ -657,7 +657,7 @@ if test "X$mysql_config" != "Xno"; then
   mysql_config=yes
 fi
 if test $mysql_config = yes -a "X$MYSQL_CONFIG" = "X" ; then
-  AC_CHECK_PROGS(MYSQL_CONFIG, mysql_config)
+  AC_CHECK_PROGS(MYSQL_CONFIG, mysql_config mariadb_config)
 fi
 
 libmysql_min_version=3.23.56
@@ -693,6 +693,9 @@ if test "X$MYSQL_CONFIG" != X; then
     AC_DEFINE(HAVE_MYSQL_OPT_RECONNECT, 1, [have MYSQL_OPT_RECONNECT declared])
     AC_MSG_RESULT(yes),
     AC_MSG_RESULT(no))
+
+  dnl MySQL 8 removed my_bool and uses bool
+  AC_CHECK_TYPES([my_bool], [], [], [[#include <mysql.h>]])
 
   LIBS="$LIBRDF_LIBS"
   CPPFLAGS="$LIBRDF_CPPFLAGS"

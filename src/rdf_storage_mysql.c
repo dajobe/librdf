@@ -446,8 +446,15 @@ librdf_storage_mysql_get_handle(librdf_storage* storage)
   connection->handle=mysql_init(connection->handle);
 
 #ifdef HAVE_MYSQL_OPT_RECONNECT
-  if(1) {
-    my_bool value=(context->reconnect) ? 1 : 0;
+  /* Only set when wanted, since reconnecting is off by default and
+   * MySQL 8 prints a deprecation warning when this is set to any value.
+   */
+  if(context->reconnect) {
+#ifdef HAVE_MY_BOOL
+    my_bool value = 1;
+#else
+    bool value = 1;
+#endif
     mysql_options(connection->handle, MYSQL_OPT_RECONNECT, &value);
   }
 #endif
@@ -513,7 +520,7 @@ librdf_storage_mysql_release_handle(librdf_storage* storage, MYSQL *handle)
  * all other access, and requires table locking and alter table privileges.
  *
  * The boolean merge option can be set to true if a merged "view" of all
- * models should be maintained. This "view" will be a table with TYPE=MERGE.
+ * models should be maintained. This "view" will be a table with ENGINE=MERGE.
  *
  * Return value: Non-zero on failure.
  **/
@@ -748,7 +755,7 @@ librdf_storage_mysql_merge(librdf_storage* storage)
   KEY SubjectPredicate (Subject,Predicate),\
   KEY PredicateObject (Predicate,Object),\
   KEY ObjectSubject (Object,Subject)\
-) TYPE=MERGE INSERT_METHOD=NO UNION=(";
+) ENGINE=MERGE INSERT_METHOD=NO UNION=(";
   char *query=NULL;
   MYSQL_RES *res;
   MYSQL_ROW row;
