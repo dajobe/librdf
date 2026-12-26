@@ -411,6 +411,10 @@ librdf_storage_postgresql_release_handle(librdf_storage* storage, PGconn *handle
   LIBRDF_ASSERT_OBJECT_POINTER_RETURN(storage, librdf_storage);
   LIBRDF_ASSERT_OBJECT_POINTER_RETURN(handle, PGconn*);
 
+  /* A transaction keeps its connection until it ends */
+  if(handle == context->transaction_handle)
+    return;
+
   /* Look for busy connection handle to drop */
   for(i=0; i < context->connections_count; i++) {
     if(LIBRDF_STORAGE_POSTGRESQL_CONNECTION_BUSY == context->connections[i].status &&
@@ -805,6 +809,9 @@ librdf_storage_postgresql_terminate(librdf_storage* storage)
 
   LIBRDF_ASSERT_OBJECT_POINTER_RETURN(storage, librdf_storage);
 
+  if(context->transaction_handle)
+    librdf_storage_postgresql_transaction_rollback(storage);
+
   librdf_storage_postgresql_finish_connections(storage);
 
   if(context->password)
@@ -824,9 +831,6 @@ librdf_storage_postgresql_terminate(librdf_storage* storage)
 
   if(context->digest)
     librdf_free_digest(context->digest);
-
-  if(context->transaction_handle)
-    librdf_storage_postgresql_transaction_rollback(storage);
 
   LIBRDF_FREE(librdf_storage_postgresql_instance, storage->instance);
 }
@@ -976,6 +980,22 @@ librdf_storage_postgresql_add_statements(librdf_storage* storage,
 }
 
 /*
+ * librdf_storage_postgresql_on_conflict - Get SQL to skip inserting known rows
+ * @handle: postgresql connection
+ *
+ * Inserting a row with a known key is an error, which is harmless on its own
+ * but aborts any transaction. Servers before 9.5 have no way to avoid it.
+ *
+ * Return value: shared string to end an INSERT with
+ */
+static const char*
+librdf_storage_postgresql_on_conflict(PGconn *handle)
+{
+  return PQserverVersion(handle) >= 90500 ? " ON CONFLICT DO NOTHING" : "";
+}
+
+
+/*
  * librdf_storage_postgresql_node_hash - Create hash value for node
  * @storage: the storage
  * @node: a node to get hash for (and possibly create in database)
@@ -994,6 +1014,7 @@ librdf_storage_postgresql_node_hash(librdf_storage* storage,
   char *query;
   PGconn *handle;
   PGresult *res;
+  const char *on_conflict;
 
   LIBRDF_ASSERT_OBJECT_POINTER_RETURN_VALUE(storage, librdf_storage, 0);
   LIBRDF_ASSERT_OBJECT_POINTER_RETURN_VALUE(node, librdf_node, 0);
@@ -1003,13 +1024,15 @@ librdf_storage_postgresql_node_hash(librdf_storage* storage,
   if(!handle)
     return 0;
 
+  on_conflict = librdf_storage_postgresql_on_conflict(handle);
+
   if(type==LIBRDF_NODE_TYPE_RESOURCE) {
     /* Get hash */
     unsigned char *uri=librdf_uri_as_counted_string(librdf_node_get_uri(node), &nodelen);
     hash = librdf_storage_postgresql_hash(storage, "R", (char*)uri, nodelen);
 
     if(add) {
-      char create_resource[]="INSERT INTO Resources (ID,URI) VALUES (" UINT64_T_FMT ",'%s')";
+      char create_resource[]="INSERT INTO Resources (ID,URI) VALUES (" UINT64_T_FMT ",'%s')%s";
       int add_status = 0;
       char *escaped_uri;
 
@@ -1025,9 +1048,10 @@ librdf_storage_postgresql_node_hash(librdf_storage* storage,
                      PQerrorMessage(handle));
         }
 
-        query = LIBRDF_MALLOC(char*, strlen(create_resource) + 20 + nodelen + 1);
+        query = LIBRDF_MALLOC(char*, strlen(create_resource) + 20 + nodelen +
+                              strlen(on_conflict) + 1);
         if(query) {
-          sprintf(query, create_resource, hash, escaped_uri);
+          sprintf(query, create_resource, hash, escaped_uri, on_conflict);
           if((res=PQexec(handle, query))) {
             if(PQresultStatus(res) == PGRES_COMMAND_OK) {
               add_status = 1;
@@ -1091,7 +1115,7 @@ librdf_storage_postgresql_node_hash(librdf_storage* storage,
     LIBRDF_FREE(char*, nodestring);
 
     if(add) {
-      char create_literal[]="INSERT INTO Literals (ID,Value,Language,Datatype) VALUES (" UINT64_T_FMT ",'%s','%s','%s')";
+      char create_literal[]="INSERT INTO Literals (ID,Value,Language,Datatype) VALUES (" UINT64_T_FMT ",'%s','%s','%s')%s";
       int add_status = 0;
       char *escaped_value, *escaped_lang, *escaped_datatype;
 
@@ -1139,9 +1163,11 @@ librdf_storage_postgresql_node_hash(librdf_storage* storage,
                                   strlen(create_literal) +
                                   strlen(escaped_value) +
                                   strlen(escaped_lang) +
-                                  strlen(escaped_datatype) + 21);
+                                  strlen(escaped_datatype) +
+                                  strlen(on_conflict) + 21);
             if(query) {
-              sprintf(query, create_literal, hash, escaped_value, escaped_lang, escaped_datatype);
+              sprintf(query, create_literal, hash, escaped_value, escaped_lang,
+                      escaped_datatype, on_conflict);
               if((res=PQexec(handle, query))) {
                 if(PQresultStatus(res) == PGRES_COMMAND_OK) {
                   add_status = 1;
@@ -1181,7 +1207,7 @@ librdf_storage_postgresql_node_hash(librdf_storage* storage,
     hash = librdf_storage_postgresql_hash(storage, "B", (char*)name, nodelen);
 
     if(add) {
-      char create_bnode[]="INSERT INTO Bnodes (ID,Name) VALUES (" UINT64_T_FMT ",'%s')";
+      char create_bnode[]="INSERT INTO Bnodes (ID,Name) VALUES (" UINT64_T_FMT ",'%s')%s";
       int add_status = 0;
       char *escaped_name;
 
@@ -1197,9 +1223,10 @@ librdf_storage_postgresql_node_hash(librdf_storage* storage,
                      PQerrorMessage(handle));
         }
 
-        query = LIBRDF_MALLOC(char*, strlen(create_bnode) + 20 + nodelen + 1);
+        query = LIBRDF_MALLOC(char*, strlen(create_bnode) + 20 + nodelen +
+                              strlen(on_conflict) + 1);
         if(query) {
-          sprintf(query, create_bnode, hash, escaped_name);
+          sprintf(query, create_bnode, hash, escaped_name, on_conflict);
           if((res=PQexec(handle, query))) {
             if(PQresultStatus(res) == PGRES_COMMAND_OK) {
               add_status = 1;
@@ -2618,8 +2645,10 @@ librdf_storage_postgresql_transaction_start(librdf_storage* storage)
   }
 
   if (0 != status) {
-    librdf_storage_postgresql_release_handle(storage, context->transaction_handle);
+    PGconn *handle = context->transaction_handle;
+
     context->transaction_handle=NULL;
+    librdf_storage_postgresql_release_handle(storage, handle);
   }
 
   return status;
@@ -2658,6 +2687,7 @@ librdf_storage_postgresql_transaction_commit(librdf_storage* storage)
   const char query[]="COMMIT TRANSACTION";
   int status = 1;
   PGresult *res;
+  PGconn *handle;
 
   LIBRDF_ASSERT_OBJECT_POINTER_RETURN_VALUE(storage, librdf_storage, 1);
 
@@ -2667,7 +2697,12 @@ librdf_storage_postgresql_transaction_commit(librdf_storage* storage)
   res = PQexec(context->transaction_handle, query);
   if (res) {
     if (PQresultStatus(res) == PGRES_COMMAND_OK) {
-      status = 0;
+      /* Committing after an error succeeds but rolls back */
+      if(!strcmp(PQcmdStatus(res), "ROLLBACK"))
+        librdf_log(storage->world, 0, LIBRDF_LOG_ERROR, LIBRDF_FROM_STORAGE, NULL,
+                   "postgresql rolled back the transaction because of an earlier error");
+      else
+        status = 0;
     } else {
       librdf_log(storage->world, 0, LIBRDF_LOG_ERROR, LIBRDF_FROM_STORAGE, NULL,
                  "postgresql commit query failed: %s",
@@ -2680,8 +2715,9 @@ librdf_storage_postgresql_transaction_commit(librdf_storage* storage)
                PQerrorMessage(context->transaction_handle));
   }
 
-  librdf_storage_postgresql_release_handle(storage, context->transaction_handle);
+  handle = context->transaction_handle;
   context->transaction_handle=NULL;
+  librdf_storage_postgresql_release_handle(storage, handle);
 
   return status;
 }
@@ -2702,6 +2738,7 @@ librdf_storage_postgresql_transaction_rollback(librdf_storage* storage)
   const char query[]="ROLLBACK TRANSACTION";
   int status = 1;
   PGresult *res;
+  PGconn *handle;
 
   LIBRDF_ASSERT_OBJECT_POINTER_RETURN_VALUE(storage, librdf_storage, 1);
 
@@ -2724,8 +2761,9 @@ librdf_storage_postgresql_transaction_rollback(librdf_storage* storage)
                PQerrorMessage(context->transaction_handle));
   }
 
-  librdf_storage_postgresql_release_handle(storage, context->transaction_handle);
+  handle = context->transaction_handle;
   context->transaction_handle=NULL;
+  librdf_storage_postgresql_release_handle(storage, handle);
 
   return status;
 }
