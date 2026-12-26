@@ -393,10 +393,16 @@ typedef struct {
   librdf_hash_bdb_context* hash;
   void *last_key;
   void *last_value;
+  size_t last_key_size;
 #ifdef HAVE_BDB_CURSOR
   DBC* cursor;
 #endif
 } librdf_hash_bdb_cursor_context;
+
+
+/* Compare a key or value to a BDB one: they can have different sizes */
+#define LIBRDF_HASH_BDB_DATA_EQUALS(d, s, dbt) \
+  ((s) == (dbt).size && !memcmp((d), (dbt).data, (s)))
 
 
 /**
@@ -522,7 +528,8 @@ librdf_hash_bdb_cursor_get(void* context,
       
       /* If succeeded and key has changed, end */
       if(!ret && cursor->last_key &&
-         memcmp(cursor->last_key, bdb_key.data, bdb_key.size)) {
+         !LIBRDF_HASH_BDB_DATA_EQUALS(cursor->last_key, cursor->last_key_size,
+                                      bdb_key)) {
         
         /* always allocated by BDB using system malloc */
         SYSTEM_FREE(bdb_key.data);
@@ -560,7 +567,8 @@ librdf_hash_bdb_cursor_get(void* context,
         /* else have previous key and want unique keys, so keep
          * going until the key changes
          */
-        if(memcmp(cursor->last_key, bdb_key.data, bdb_key.size))
+        if(!LIBRDF_HASH_BDB_DATA_EQUALS(cursor->last_key,
+                                        cursor->last_key_size, bdb_key))
           break;
         
         /* always allocated by BDB using system malloc */
@@ -618,6 +626,7 @@ librdf_hash_bdb_cursor_get(void* context,
   
   memcpy(key->data, bdb_key.data, bdb_key.size);
   key->size = bdb_key.size;
+  cursor->last_key_size = bdb_key.size;
 
   if(value) {
     cursor->last_value = value->data = LIBRDF_MALLOC(void*, bdb_value.size);
@@ -799,12 +808,12 @@ librdf_hash_bdb_exists(void* context, librdf_hash_datum *key,
 
     while(ret > 0) {
       /* key different - match failed */
-      if(memcmp(key->data, bdb_key.data, key->size)) {
+      if(!LIBRDF_HASH_BDB_DATA_EQUALS(key->data, key->size, bdb_key)) {
         ret=0;
         break;
       }
       /* value equal - match found */
-      if(!memcmp(value->data, bdb_value.data, value->size)) {
+      if(LIBRDF_HASH_BDB_DATA_EQUALS(value->data, value->size, bdb_value)) {
         ret=1;
         break;
       }
@@ -842,12 +851,12 @@ librdf_hash_bdb_exists(void* context, librdf_hash_datum *key,
 
     while(ret > 0) {
       /* key different - match failed */
-      if(memcmp(key->data, bdb_key.data, key->size)) {
+      if(!LIBRDF_HASH_BDB_DATA_EQUALS(key->data, key->size, bdb_key)) {
         ret=0;
         break;
       }
       /* value equal - match found */
-      if(!memcmp(value->data, bdb_value.data, value->size)) {
+      if(LIBRDF_HASH_BDB_DATA_EQUALS(value->data, value->size, bdb_value)) {
         ret=1;
         break;
       }
