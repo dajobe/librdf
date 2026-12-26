@@ -662,7 +662,7 @@ librdf_storage_postgresql_init(librdf_storage* storage, const char *name,
     if(!query)
       status=1;
     else {
-      sprintf(query, check_model, context->model, name);
+      sprintf(query, check_model, context->model, escaped_name);
       res=NULL;
       if((res=PQexec(handle, query))) {
         if (PQresultStatus(res) != PGRES_TUPLES_OK) {

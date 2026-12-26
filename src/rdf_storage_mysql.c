@@ -663,8 +663,13 @@ librdf_storage_mysql_init(librdf_storage* storage, const char *name,
     escaped_name = LIBRDF_MALLOC(char*, strlen(name) * 2 + 1);
     if(!escaped_name)
       status = 1;
-    mysql_real_escape_string(handle, escaped_name,
-                             (const char*)name, strlen(name));
+    else if(mysql_real_escape_string(handle, escaped_name,
+                                     (const char*)name, strlen(name)) ==
+            (unsigned long)-1) {
+      librdf_log(storage->world, 0, LIBRDF_LOG_ERROR, LIBRDF_FROM_STORAGE, NULL,
+                 "MySQL escaping model name failed: %s", mysql_error(handle));
+      status = 1;
+    }
   }
   if(!status && (librdf_hash_get_as_boolean(options, "new")>0)) {
     /* Create new model */
@@ -693,7 +698,7 @@ librdf_storage_mysql_init(librdf_storage* storage, const char *name,
                           strlen(check_model) + 20 + strlen(escaped_name)+1);
     if(!query)
       status = 1;
-    sprintf(query, check_model, context->model, name);
+    sprintf(query, check_model, context->model, escaped_name);
     res = NULL;
 
 #ifdef LIBRDF_DEBUG_SQL
