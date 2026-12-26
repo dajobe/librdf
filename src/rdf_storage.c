@@ -2032,6 +2032,81 @@ int main(int argc, char *argv[]);
 #define SAVE_FILENAME "test-save.rdf"
 #define FULL_FILENAME "/dev/full"
 
+/* Check that a file store does not open a file that it cannot fully read */
+static int
+test_file_read(librdf_world* world, const char* program)
+{
+  static const struct {
+    const char* name;
+    const char* options;
+    const char* content;
+    int expected_size; /* or -1 if it must not open */
+  } tests[] = {
+    { SAVE_FILENAME, NULL, "", 0 },
+    { SAVE_FILENAME, NULL, "<oops", -1 },
+    { SAVE_FILENAME, "format='ntriples'", "", 0 },
+    { SAVE_FILENAME, "format='ntriples'",
+      "<http://example.org/s> <http://example.org/p> \"a\" .\n", 1 },
+    /* the N-Triples parser skips a bad line and returns success */
+    { SAVE_FILENAME, "format='ntriples'",
+      "<http://example.org/s> <http://example.org/p> \"a\" .\nbad\n"
+      "<http://example.org/s> <http://example.org/p> \"b\" .\n", -1 },
+    /* a name that is not the same after being turned into a URI and back */
+    { "test-save#1.rdf", "format='ntriples'",
+      "<http://example.org/s> <http://example.org/p> \"a\" .\n", 1 }
+  };
+  librdf_query* query;
+  size_t i;
+  int rc = 0;
+
+  /* making a query changes how parser errors are reported */
+  query = librdf_new_query(world, "sparql", NULL,
+                           (const unsigned char*)"SELECT * WHERE { ?s ?p ?o }",
+                           NULL);
+  if(query)
+    librdf_free_query(query);
+
+  for(i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {
+    librdf_storage* storage;
+    char buffer[200];
+    size_t len;
+    int size = -1;
+    FILE* fh = fopen(tests[i].name, "w");
+
+    if(!fh)
+      return 1;
+    fputs(tests[i].content, fh);
+    fclose(fh);
+
+    storage = librdf_new_storage(world, "file", tests[i].name,
+                                 tests[i].options);
+    if(storage) {
+      size = librdf_storage_size(storage);
+      librdf_free_storage(storage);
+    }
+    if(size != tests[i].expected_size) {
+      fprintf(stderr, "%s: Opening file storage test %d gave size %d, expected %d\n",
+              program, (int)i, size, tests[i].expected_size);
+      rc = 1;
+    }
+
+    fh = fopen(tests[i].name, "r");
+    len = fh ? fread(buffer, 1, sizeof(buffer) - 1, fh) : 0;
+    buffer[len] = '\0';
+    if(fh)
+      fclose(fh);
+    if(strcmp(buffer, tests[i].content)) {
+      fprintf(stderr, "%s: Opening file storage test %d changed the file\n",
+              program, (int)i);
+      rc = 1;
+    }
+    remove(tests[i].name);
+  }
+
+  return rc;
+}
+
+
 /* Get the number of triples in a file store or <0 if it does not open */
 static int
 test_file_size(librdf_world* world, const char* name, const char* options)
@@ -2198,6 +2273,10 @@ test_file_in_parse(librdf_world* world, const char* program)
     if(librdf_model_add_statement(model, statement) ||
        (i == 1 && librdf_model_sync(model))) {
       fprintf(stderr, "%s: Failed to add to or save file storage\n", program);
+      goto tidy;
+    }
+    if(i == 500 && test_file_size(world, SAVE_FILENAME, NULL) != 1) {
+      fprintf(stderr, "%s: Failed to open file storage\n", program);
       goto tidy;
     }
   }
@@ -2385,6 +2464,9 @@ main(int argc, char *argv[])
 #if defined(STORAGE_FILE) && !defined(WIN32)
   fprintf(stdout, "%s: Testing failed saves in file storage\n", program);
   ret += test_file_save(world, program);
+
+  fprintf(stdout, "%s: Testing opening file storage\n", program);
+  ret += test_file_read(world, program);
 
   fprintf(stdout, "%s: Testing reading back saved file storage\n", program);
   ret += test_file_readback(world, program);

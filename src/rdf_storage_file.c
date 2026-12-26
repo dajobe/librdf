@@ -138,6 +138,49 @@ librdf_storage_file_parse(librdf_storage* storage, FILE* fh,
 
 
 /*
+ * librdf_storage_file_read:
+ * @storage: the storage
+ * @format_name: name of parser to use
+ *
+ * Read the content of the file, if there is one, into the graph.
+ *
+ * The file has to be read without any error. Saving the graph replaces the
+ * file, so anything that was not read would be lost.
+ *
+ * Return value: non-0 on failure
+ */
+static int
+librdf_storage_file_read(librdf_storage* storage, const char *format_name)
+{
+  librdf_storage_file_instance* context=(librdf_storage_file_instance*)storage->instance;
+  FILE *fh;
+  int rc;
+
+  /* Open it by name since not every name survives being turned into a URI */
+  fh = fopen(context->name, "rb");
+  if(!fh) {
+    if(errno == ENOENT)
+      return 0;
+
+    librdf_log(storage->world, 0, LIBRDF_LOG_ERROR, LIBRDF_FROM_STORAGE, NULL,
+               "failed to open file '%s' - %s", context->name,
+               strerror(errno));
+    return 1;
+  }
+
+  rc = librdf_storage_file_parse(storage, fh, format_name, context->model);
+  fclose(fh);
+
+  if(rc)
+    librdf_log(storage->world, 0, LIBRDF_LOG_ERROR, LIBRDF_FROM_STORAGE, NULL,
+               "Cannot open file '%s' as a store since it was not fully read as %s and saving would lose the rest",
+               context->name, format_name);
+
+  return rc;
+}
+
+
+/*
  * librdf_storage_file_check:
  * @storage: the storage
  * @name: name of the file that the graph was written to
@@ -278,16 +321,17 @@ librdf_storage_file_init(librdf_storage* storage, const char *name,
   if(!context->model)
     goto done;
 
-  if(is_uri || !access((const char*)context->name, F_OK)) {
+  if(is_uri) {
     librdf_parser *parser;
 
     parser = librdf_new_parser(storage->world, format_name, NULL, NULL);
-    if(!parser) {
-      rc = 1;
+    if(!parser)
       goto done;
-    }
     librdf_parser_parse_into_model(parser, context->uri, NULL, context->model);
     librdf_free_parser(parser);
+  } else {
+    if(librdf_storage_file_read(storage, format_name))
+      goto done;
   }
 
   context->changed = 0;

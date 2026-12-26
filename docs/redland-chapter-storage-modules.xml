@@ -159,8 +159,10 @@ boolean storage option <literal>contexts</literal> is set.</para>
 
 <para>This module provides an in-memory model (internally,
 using a <xref linkend="redland-storage-module-memory"/>) initialised from the
-RDF/XML content in a file.  The file is given as the storage name and
-assumed to exist on opening.  When a model or storage sync method
+RDF/XML content in a file.  The file is given as the storage name.
+If it does not exist or is empty, the store starts empty.  If it cannot
+be read without errors, the store fails to open, since saving it would
+lose the content that was not read.  When a model or storage sync method
 is called or the model or store is closed, a new file is created, the
 old file renamed to a backup and the new file renamed to replace it.
 The new file is read back first.  If it does not have every triple, such
