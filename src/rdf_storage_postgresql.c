@@ -1718,6 +1718,56 @@ librdf_storage_postgresql_find_statements_in_context(librdf_storage* storage, li
 
 
 /*
+ * librdf_storage_postgresql_new_match_condition:
+ * @storage: the storage
+ * @handle: database connection
+ * @node: literal node with the text to search for
+ *
+ * INTERNAL - Create an SQL condition matching literals against a node's value
+ *
+ * Return value: new string or NULL on failure
+ **/
+static char*
+librdf_storage_postgresql_new_match_condition(librdf_storage* storage,
+                                              PGconn *handle,
+                                              librdf_node* node)
+{
+  static const char prefix[] = "MATCH(L.Value) AGAINST ('";
+  static const char suffix[] = "')";
+  const char *value;
+  size_t value_len;
+  char *condition;
+  char *escaped;
+  int error = 0;
+
+  value = (const char*)librdf_node_get_literal_value_as_counted_string(node,
+                                                                       &value_len);
+  if(!value)
+    return NULL;
+
+  /* sizeof(prefix) and sizeof(suffix) each count a NUL */
+  condition = LIBRDF_MALLOC(char*,
+                            sizeof(prefix) + value_len * 2 + sizeof(suffix));
+  if(!condition)
+    return NULL;
+
+  strcpy(condition, prefix);
+  escaped = condition + sizeof(prefix) - 1;
+  PQescapeStringConn(handle, escaped, value, value_len, &error);
+  if(error) {
+    librdf_log(storage->world, 0, LIBRDF_LOG_ERROR, LIBRDF_FROM_STORAGE, NULL,
+               "postgresql escapeStringConn() failed: %s",
+               PQerrorMessage(handle));
+    LIBRDF_FREE(char*, condition);
+    return NULL;
+  }
+  strcat(escaped, suffix);
+
+  return condition;
+}
+
+
+/*
  * librdf_storage_postgresql_find_statements_with_options:
  * @storage: the storage
  * @statement: the statement to match
@@ -1767,6 +1817,15 @@ librdf_storage_postgresql_find_statements_with_options(librdf_storage* storage,
 
   if(options) {
     sos->is_literal_match=librdf_hash_get_as_boolean(options, "match-substring");
+  }
+
+  /* Only literals can match a substring */
+  if(sos->is_literal_match && statement) {
+    object = librdf_statement_get_object(statement);
+    if(object && !librdf_node_is_literal(object)) {
+      librdf_storage_postgresql_find_statements_in_context_finished((void*)sos);
+      return librdf_new_empty_stream(storage->world);
+    }
   }
 
   /* Get postgresql connection handle */
@@ -1863,19 +1922,7 @@ librdf_storage_postgresql_find_statements_with_options(librdf_storage* storage,
       strcat(joins," LEFT JOIN Bnodes AS ObjectB ON S.Object=ObjectB.ID");
       strcat(joins," LEFT JOIN Literals AS ObjectL ON S.Object=ObjectL.ID");
 
-      sprintf(tmp, "MATCH(L.Value) AGAINST ('%s')",
-              librdf_node_get_literal_value(object));
-
-      /* NOTE:  This is NOT USED but could be if FULLTEXT wasn't enabled */
-      /*
-        sprintf(tmp, " L.Value LIKE '%%%s%%'",
-                librdf_node_get_literal_value(object));
-       */
-      if(!strlen(where))
-        strcat(where, " WHERE ");
-      else
-        strcat(where, " AND ");
-      strcat(where, tmp);
+      /* The match condition is added after the other conditions below */
     }
   } else {
     if(!statement || !subject || !predicate) {
@@ -1932,6 +1979,25 @@ librdf_storage_postgresql_find_statements_with_options(librdf_storage* storage,
       librdf_storage_postgresql_find_statements_in_context_augment_query(&query, where)) {
     librdf_storage_postgresql_find_statements_in_context_finished((void*)sos);
     return NULL;
+  }
+
+  /* The search text can be any length so is not built in a fixed buffer */
+  if(statement && object && sos->is_literal_match) {
+    char *match;
+    int rc = 1;
+
+    match = librdf_storage_postgresql_new_match_condition(storage, sos->handle,
+                                                          object);
+    if(match) {
+      rc = librdf_storage_postgresql_find_statements_in_context_augment_query(&query, *where ? " AND " : " WHERE ") ||
+           librdf_storage_postgresql_find_statements_in_context_augment_query(&query, match);
+      LIBRDF_FREE(char*, match);
+    }
+    if(rc) {
+      LIBRDF_FREE(char*, query);
+      librdf_storage_postgresql_find_statements_in_context_finished((void*)sos);
+      return NULL;
+    }
   }
 
 
