@@ -33,6 +33,16 @@ pkgconfig_DATA = redland.pc
 
 DISTCHECK_CONFIGURE_FLAGS=--enable-gtk-doc
 
+# Cached HTML can be up to date even when man page generation failed.
+# Check the copy staged for the archive after all subdirectories ran.
+dist-hook:
+	@for page in utils/rdfproc.html; do \
+	  if ! grep '<h2 id="DESCRIPTION">' "$(distdir)/$$page" >/dev/null; then \
+	    echo "$(distdir)/$$page: missing DESCRIPTION section" >&2; \
+	    exit 1; \
+	  fi; \
+	done
+
 # Subdirectories to build/install/distribute etc.
 SUBDIRS=$(subdirs) src examples utils demos docs data scripts
 

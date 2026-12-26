@@ -13,10 +13,9 @@ EXTRA_PROGRAMS=$(MYSQL_UTILS)
 man_MANS = redland-db-upgrade.1 rdfproc.1
 
 EXTRA_DIST= rdfproc.html \
-$(man_MANS) \
-fix-groff-xhtml
+$(man_MANS)
 
-CLEANFILES=*.db $(EXTRA_PROGRAMS) *.plist
+CLEANFILES=*.db $(EXTRA_PROGRAMS) *.plist rdfproc.html.xhtml rdfproc.html.tmp
 
 AM_CPPFLAGS=@LIBRDF_INTERNAL_CPPFLAGS@ @LIBRDF_CPPFLAGS@ -I$(top_srcdir)/src @LIBRDF_EXTERNAL_CPPFLAGS@
 LDADD=@LIBRDF_DIRECT_LIBS@ $(top_builddir)/src/librdf.la
@@ -42,8 +41,15 @@ ANALYZE_COMMAND = $(ANALYZE) \
 
 mysql-utils: $(MYSQL_UTILS)
 
-@MAINT@rdfproc.html: $(srcdir)/rdfproc.1 $(srcdir)/fix-groff-xhtml
-@MAINT@	-groff -man -Thtml -P-l $< | tidy -asxml -wrap 1000 2>/dev/null | $(PERL) $(srcdir)/fix-groff-xhtml $@
+if MAINTAINER_MODE
+GROFF=groff
+
+rdfproc.html: $(srcdir)/rdfproc.1 $(top_srcdir)/scripts/fix-groff-xhtml.py
+	$(GROFF) -man -Txhtml -P-l $< > $@.xhtml
+	$(PYTHON3) $(top_srcdir)/scripts/fix-groff-xhtml.py $@.tmp < $@.xhtml
+	rm -f $@.xhtml
+	mv $@.tmp $@
+endif
 
 $(top_builddir)/src/librdf.la:
 	cd $(top_builddir)/src && $(MAKE) librdf.la 
