@@ -255,7 +255,7 @@ vGetDataINT(librdf_world *world, librdf_storage_virtuoso_connection *handle,
  *
  * INTERNAL - turn an rdf_language ID into a language string
  *
- * Return value: language string or NULL on failure.
+ * Return value: new language string or NULL on failure.
  */
 static char*
 rdf_lang2string(librdf_world *world,
@@ -274,8 +274,12 @@ rdf_lang2string(librdf_world *world,
   hd_key.size = sizeof(short);
 
   old_value = librdf_hash_get_one(handle->h_lang, &hd_key);
-  if(old_value)
-    val = (char *)old_value->data;
+  if(old_value) {
+    /* the value is a copy that the caller now owns */
+    val = (char*)old_value->data;
+    old_value->data = NULL;
+    librdf_free_hash_datum(old_value);
+  }
 
   if(val)
     return val;
@@ -309,7 +313,7 @@ rdf_lang2string(librdf_world *world,
     if(!val || is_null)
 	goto end;
     hd_value.data = val;
-    hd_value.size = strlen(val);
+    hd_value.size = strlen(val) + 1; /* keep the terminating NUL */
     librdf_hash_put(handle->h_lang, &hd_key, &hd_value);
   }
 
@@ -330,7 +334,7 @@ end:
  *
  * INTERNAL - turn an rdf_type ID into a URI string
  *
- * Return value: type URI string or NULL on failure.
+ * Return value: new type URI string or NULL on failure.
  */
 static char*
 rdf_type2string(librdf_world *world,
@@ -349,8 +353,12 @@ rdf_type2string(librdf_world *world,
   hd_key.size = sizeof(short);
 
   old_value = librdf_hash_get_one(handle->h_type,&hd_key);
-  if(old_value)
+  if(old_value) {
+    /* the value is a copy that the caller now owns */
     val = (char*)old_value->data;
+    old_value->data = NULL;
+    librdf_free_hash_datum(old_value);
+  }
 
   if(val)
     return val;
@@ -384,7 +392,7 @@ rdf_type2string(librdf_world *world,
     if(!val || is_null)
 	goto end;
     hd_value.data = val;
-    hd_value.size = strlen(val);
+    hd_value.size = strlen(val) + 1; /* keep the terminating NUL */
     librdf_hash_put(handle->h_type, &hd_key, &hd_value);
   }
 
@@ -528,6 +536,10 @@ rdf2node(librdf_storage *storage, librdf_storage_virtuoso_connection *handle,
                                                   (const unsigned char *)data,
                                                   s_lang, 
                                                   u_type);
+	if(s_type)
+	  LIBRDF_FREE(char*, s_type);
+	if(s_lang)
+	  LIBRDF_FREE(char*, s_lang);
 	break;
       }
 
@@ -607,6 +619,9 @@ rdf2node(librdf_storage *storage, librdf_storage_virtuoso_connection *handle,
     default:
       break; /* unexpected result type */
   }
+
+  if(u_type)
+    librdf_free_uri(u_type);
 
   if(!node)
     librdf_log(storage->world, 0, LIBRDF_LOG_ERROR, LIBRDF_FROM_STORAGE, NULL,
