@@ -19,7 +19,10 @@
 # the licenses in COPYING.LIB, COPYING and LICENSE-2.0.txt respectively.
 # 
 
+TESTS=autogen-args.sh
+
 EXTRA_DIST= \
+autogen-args.sh \
 fix-groff-xhtml.py \
 fix-gtkdoc-header.py \
 markdown-to-html.py \
