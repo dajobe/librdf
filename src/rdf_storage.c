@@ -2025,6 +2025,287 @@ librdf_storage_transaction_get_handle(librdf_storage* storage)
 int main(int argc, char *argv[]);
 
 
+#if defined(STORAGE_FILE) && !defined(WIN32)
+#include <sys/stat.h>
+#include <unistd.h>
+
+#define SAVE_FILENAME "test-save.rdf"
+#define FULL_FILENAME "/dev/full"
+
+/* Get the number of triples in a file store or <0 if it does not open */
+static int
+test_file_size(librdf_world* world, const char* name, const char* options)
+{
+  librdf_storage* storage = librdf_new_storage(world, "file", name, options);
+  int size = -1;
+
+  if(storage) {
+    size = librdf_storage_size(storage);
+    librdf_free_storage(storage);
+  }
+
+  return size;
+}
+
+
+/* Check that a file store never saves a file that it cannot open again */
+static int
+test_file_readback(librdf_world* world, const char* program)
+{
+#define RDF_NS "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+  static char long_uri[70000] = "http://example.org/";
+  static const struct {
+    const char* options;
+    const char* predicate;
+    const char* object; /* URI or NULL for a literal */
+    int saved; /* 1 must save, 0 must not, <0 depends on the raptor version */
+  } tests[] = {
+    { NULL, "http://example.org/p", NULL, 1 },
+    { "format='ntriples'", "http://example.org/p", "http://example.org/o", 1 },
+    { "format='ntriples'", "http://example.org/p", long_uri, 1 },
+    /* a property that has no XML name */
+    { NULL, "http://example.org/", NULL, 0 },
+    /* a property that is written as rdf:_1 and so is already in the graph */
+    { NULL, RDF_NS "li", NULL, 0 },
+    /* these may be written in a form that the parser rejects */
+    { "format='ntriples'", "http://example.org/p", "http://example.org/a b", -1 },
+    { "format='turtle'", "http://example.org/p", "http://example.org/a b", -1 },
+    { "format='ntriples'", "http://example.org/p", "relative", -1 }
+  };
+  size_t i;
+  int rc = 0;
+
+  i = strlen(long_uri);
+  memset(long_uri + i, 'a', sizeof(long_uri) - i - 1);
+
+  for(i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {
+    int saved = 0;
+    int size;
+    int backup_size;
+    int j;
+
+    remove(SAVE_FILENAME);
+    remove(SAVE_FILENAME "~");
+
+    /* save two plain triples to make a file and a backup, then the test one */
+    for(j = 0; j < 3; j++) {
+      const char* predicate = j < 2 ? "http://example.org/p" : tests[i].predicate;
+      librdf_storage* storage;
+      librdf_model* model;
+      librdf_node* object;
+
+      storage = librdf_new_storage(world, "file", SAVE_FILENAME,
+                                   tests[i].options);
+      model = storage ? librdf_new_model(world, storage, NULL) : NULL;
+      if(!model) {
+        fprintf(stderr, "%s: Failed to open file storage\n", program);
+        if(storage)
+          librdf_free_storage(storage);
+        return 1;
+      }
+
+      if(!j)
+        predicate = RDF_NS "_1";
+
+      if(j == 2 && tests[i].object)
+        object = librdf_new_node_from_uri_string(world,
+                   (const unsigned char*)tests[i].object);
+      else
+        object = librdf_new_node_from_literal(world,
+                   (const unsigned char*)(j == 1 ? "b" : "a"), NULL, 0);
+      if(librdf_model_add(model,
+                          librdf_new_node_from_uri_string(world,
+                            (const unsigned char*)"http://example.org/s"),
+                          librdf_new_node_from_uri_string(world,
+                            (const unsigned char*)predicate),
+                          object)) {
+        fprintf(stderr, "%s: Failed to add to file storage\n", program);
+        rc = 1;
+      }
+      saved = !librdf_model_sync(model);
+      librdf_free_model(model);
+      librdf_free_storage(storage);
+    }
+
+    size = test_file_size(world, SAVE_FILENAME, tests[i].options);
+    backup_size = test_file_size(world, SAVE_FILENAME "~", tests[i].options);
+
+    if((tests[i].saved >= 0 && saved != tests[i].saved) ||
+       size != 2 + saved || backup_size != 1 + saved) {
+      fprintf(stderr,
+              "%s: File storage test %d %s but then had size %d, backup %d\n",
+              program, (int)i, saved ? "saved" : "did not save", size,
+              backup_size);
+      rc = 1;
+    }
+    remove(SAVE_FILENAME);
+    remove(SAVE_FILENAME "~");
+  }
+
+  return rc;
+}
+
+
+/* Check that using a file store does not affect a parse in progress */
+static int
+test_file_in_parse(librdf_world* world, const char* program)
+{
+  const int count = 1000;
+  librdf_storage* storage = NULL;
+  librdf_model* model = NULL;
+  librdf_parser* parser = NULL;
+  librdf_stream* stream = NULL;
+  librdf_node* subject = NULL;
+  librdf_uri* base_uri = NULL;
+  FILE* fh;
+  int i;
+  int rc = 1;
+
+  fh = tmpfile();
+  if(!fh)
+    return 0;
+  /* the RDF/XML parser asks for the name of a node each time it is seen */
+  fputs("<rdf:RDF xmlns:rdf=\"" RDF_NS "\" xmlns:e=\"http://example.org/\">\n",
+        fh);
+  for(i = 0; i < count; i++)
+    fprintf(fh, "<rdf:Description rdf:nodeID=\"a\"><e:p>%d</e:p></rdf:Description>\n",
+            i);
+  fputs("</rdf:RDF>\n", fh);
+  rewind(fh);
+
+  base_uri = librdf_new_uri(world, (const unsigned char*)"http://example.org/");
+
+  remove(SAVE_FILENAME);
+  storage = librdf_new_storage(world, "file", SAVE_FILENAME, NULL);
+  model = storage ? librdf_new_model(world, storage, NULL) : NULL;
+  parser = librdf_new_parser(world, "rdfxml", NULL, NULL);
+  if(model && parser && base_uri)
+    stream = librdf_parser_parse_file_handle_as_stream(parser, fh, 0, base_uri);
+  if(!stream)
+    goto tidy;
+
+  for(i = 0; !librdf_stream_end(stream); librdf_stream_next(stream)) {
+    librdf_statement* statement = librdf_stream_get_object(stream);
+
+    if(!i++)
+      subject = librdf_new_node_from_node(librdf_statement_get_subject(statement));
+    else if(!librdf_node_equals(subject,
+                                librdf_statement_get_subject(statement))) {
+      fprintf(stderr, "%s: Using file storage renamed a blank node in statement %d of a parse\n",
+              program, i);
+      goto tidy;
+    }
+    if(librdf_model_add_statement(model, statement) ||
+       (i == 1 && librdf_model_sync(model))) {
+      fprintf(stderr, "%s: Failed to add to or save file storage\n", program);
+      goto tidy;
+    }
+  }
+  if(i == count)
+    rc = 0;
+
+  tidy:
+  if(subject)
+    librdf_free_node(subject);
+  if(stream)
+    librdf_free_stream(stream);
+  if(parser)
+    librdf_free_parser(parser);
+  if(model)
+    librdf_free_model(model);
+  if(storage)
+    librdf_free_storage(storage);
+  if(base_uri)
+    librdf_free_uri(base_uri);
+  fclose(fh);
+  remove(SAVE_FILENAME);
+  remove(SAVE_FILENAME "~");
+
+  return rc;
+}
+
+
+/* Check that a file store reports a failed save and keeps the old file */
+static int
+test_file_save(librdf_world* world, const char* program)
+{
+  librdf_storage* storage;
+  librdf_model* model;
+  struct stat before;
+  struct stat after;
+  int i;
+  int rc = 1;
+
+  if(access(FULL_FILENAME, W_OK))
+    return 0;
+
+  remove(SAVE_FILENAME);
+  remove(SAVE_FILENAME ".new");
+
+  storage = librdf_new_storage(world, "file", SAVE_FILENAME, NULL);
+  model = librdf_new_model(world, storage, NULL);
+  if(!storage || !model) {
+    fprintf(stderr, "%s: Failed to create file storage\n", program);
+    goto tidy;
+  }
+
+  for(i = 0; i < 2; i++) {
+    if(librdf_model_add_string_literal_statement(model,
+         librdf_new_node_from_uri_string(world,
+           (const unsigned char*)"http://example.org/s"),
+         librdf_new_node_from_uri_string(world,
+           (const unsigned char*)"http://example.org/p"),
+         (const unsigned char*)(i ? "two" : "one"), NULL, 0)) {
+      fprintf(stderr, "%s: Failed to add to file storage\n", program);
+      goto tidy;
+    }
+
+    if(!i) {
+      if(librdf_storage_sync(storage) || stat(SAVE_FILENAME, &before)) {
+        fprintf(stderr, "%s: Failed to save file storage\n", program);
+        goto tidy;
+      }
+    }
+  }
+
+  /* make the next save run out of space */
+  if(symlink(FULL_FILENAME, SAVE_FILENAME ".new"))
+    goto tidy;
+
+  if(!librdf_storage_sync(storage)) {
+    fprintf(stderr, "%s: Saving file storage to a full device did not fail\n",
+            program);
+    goto tidy;
+  }
+  if(stat(SAVE_FILENAME, &after) || before.st_size != after.st_size ||
+     before.st_ino != after.st_ino) {
+    fprintf(stderr, "%s: A failed save changed the existing file\n", program);
+    goto tidy;
+  }
+
+  /* there is space again, so the change must still be saved */
+  if(librdf_storage_sync(storage) || stat(SAVE_FILENAME, &after) ||
+     after.st_size <= before.st_size) {
+    fprintf(stderr, "%s: Saving file storage again failed\n", program);
+    goto tidy;
+  }
+
+  rc = 0;
+
+  tidy:
+  if(model)
+    librdf_free_model(model);
+  if(storage)
+    librdf_free_storage(storage);
+  remove(SAVE_FILENAME);
+  remove(SAVE_FILENAME "~");
+  remove(SAVE_FILENAME ".new");
+
+  return rc;
+}
+#endif
+
+
 int
 main(int argc, char *argv[]) 
 {
@@ -2100,6 +2381,15 @@ main(int argc, char *argv[])
     librdf_free_storage(storage);
 
   }
+
+#if defined(STORAGE_FILE) && !defined(WIN32)
+  fprintf(stdout, "%s: Testing failed saves in file storage\n", program);
+  ret += test_file_save(world, program);
+
+  fprintf(stdout, "%s: Testing reading back saved file storage\n", program);
+  ret += test_file_readback(world, program);
+  ret += test_file_in_parse(world, program);
+#endif
   
 
   librdf_free_world(world);

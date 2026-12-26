@@ -163,6 +163,9 @@ RDF/XML content in a file.  The file is given as the storage name and
 assumed to exist on opening.  When a model or storage sync method
 is called or the model or store is closed, a new file is created, the
 old file renamed to a backup and the new file renamed to replace it.
+The new file is read back first.  If it does not have every triple, such
+as when a URI cannot be written in the format, the save fails and the old
+file is kept.
 This store was added in Redland 0.9.15</para>
 
 <para>There are no options for this store and contexts are not supported.</para>

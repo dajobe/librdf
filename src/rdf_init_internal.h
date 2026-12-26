@@ -160,6 +160,9 @@ struct librdf_world_s
   void* rasqal_init_handler_user_data;
 
   librdf_uri* xsd_namespace_uri;
+
+  /* number of errors logged, including those from raptor and rasqal */
+  unsigned long errors_count;
 };
 
 unsigned char* librdf_world_get_genid(librdf_world* world);

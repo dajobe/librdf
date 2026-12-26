@@ -81,6 +81,139 @@ static int librdf_storage_file_sync(librdf_storage *storage);
 static void librdf_storage_file_register_factory(librdf_storage_factory *factory);
 
 
+/*
+ * librdf_storage_file_parse:
+ * @storage: the storage
+ * @fh: file handle to read from
+ * @format_name: name of parser to use
+ * @model: model to add the triples to
+ *
+ * Parse the content of a file, failing if there is any error in it.
+ *
+ * Return value: non-0 on failure
+ */
+static int
+librdf_storage_file_parse(librdf_storage* storage, FILE* fh,
+                          const char *format_name, librdf_model* model)
+{
+  librdf_storage_file_instance* context=(librdf_storage_file_instance*)storage->instance;
+  librdf_parser *parser;
+  librdf_hash* bnode_hash;
+  unsigned long errors_count;
+  int c;
+  int rc = 1;
+
+  c = getc(fh);
+  if(c == EOF)
+    /* An empty file is an empty graph in any format */
+    return ferror(fh);
+  ungetc(c, fh);
+
+  /* Parsing forgets the blank nodes seen so far, but the caller may be in
+   * the middle of parsing something else, so keep them
+   */
+  bnode_hash = storage->world->bnode_hash;
+  storage->world->bnode_hash = NULL;
+
+  parser = librdf_new_parser(storage->world, format_name, NULL, NULL);
+  if(!parser)
+    goto tidy;
+
+  /* Some parsers skip over errors and return success, so count them */
+  errors_count = storage->world->errors_count;
+  rc = librdf_parser_parse_file_handle_into_model(parser, fh, 0, context->uri,
+                                                  model);
+  if(ferror(fh) || errors_count != storage->world->errors_count)
+    rc = 1;
+
+  librdf_free_parser(parser);
+
+  tidy:
+  if(storage->world->bnode_hash)
+    librdf_free_hash(storage->world->bnode_hash);
+  storage->world->bnode_hash = bnode_hash;
+
+  return rc;
+}
+
+
+/*
+ * librdf_storage_file_check:
+ * @storage: the storage
+ * @name: name of the file that the graph was written to
+ *
+ * Check that a newly written file has all of the graph and can be opened.
+ *
+ * Not every graph can be written in every format, and the serializers do
+ * not always notice. Triples are counted rather than compared, since some
+ * formats change blank node names or the case of a language.
+ *
+ * Return value: non-0 on failure
+ */
+static int
+librdf_storage_file_check(librdf_storage* storage, const char *name)
+{
+  librdf_storage_file_instance* context=(librdf_storage_file_instance*)storage->instance;
+  /* Different triples may become the same one when written, so read them into
+   * a store that removes duplicates. The hashes store is much faster at that
+   * but cannot hold a URI over 64K, so try the memory store before failing.
+   */
+  static const char* const store_names[2] = { "hashes", "memory" };
+  const char *format_name;
+  FILE *fh;
+  int size;
+  int new_size = 0;
+  int i;
+  int rc = 0;
+
+  format_name = context->format_name ? context->format_name : "rdfxml";
+  size = librdf_model_size(context->model);
+
+  fh = fopen(name, "rb");
+  if(!fh) {
+    librdf_log(storage->world, 0, LIBRDF_LOG_ERROR, LIBRDF_FROM_STORAGE, NULL,
+               "failed to open file '%s' - %s", name, strerror(errno));
+    return 1;
+  }
+
+  for(i = 0; i < 2 && !rc; i++) {
+    librdf_storage* new_storage;
+    librdf_model* new_model = NULL;
+
+    rewind(fh);
+    rc = 1;
+    new_storage = librdf_new_storage(storage->world, store_names[i], NULL,
+                                     i ? NULL : "hash-type='memory'");
+    if(new_storage)
+      new_model = librdf_new_model(storage->world, new_storage, NULL);
+    if(new_model) {
+      rc = librdf_storage_file_parse(storage, fh, format_name, new_model);
+      new_size = librdf_model_size(new_model);
+      librdf_free_model(new_model);
+    }
+    if(new_storage)
+      librdf_free_storage(new_storage);
+
+    if(new_size >= size)
+      break;
+  }
+  fclose(fh);
+
+  if(rc)
+    librdf_log(storage->world, 0, LIBRDF_LOG_ERROR, LIBRDF_FROM_STORAGE, NULL,
+               "Cannot save to file '%s' since the graph cannot be read back after writing it as %s",
+               context->name, format_name);
+  else if(new_size < size) {
+    librdf_log(storage->world, 0, LIBRDF_LOG_ERROR, LIBRDF_FROM_STORAGE, NULL,
+               "Cannot save to file '%s' since only %d of %d triples can be written as %s",
+               context->name, new_size, size, format_name);
+    rc = 1;
+  }
+
+  return rc;
+}
+
+
 /* functions implementing storage api */
 static int
 librdf_storage_file_init(librdf_storage* storage, const char *name,
@@ -274,15 +407,32 @@ librdf_storage_file_find_statements(librdf_storage* storage, librdf_statement* s
 }
 
 
+/*
+ * librdf_storage_file_sync:
+ * @storage: the storage
+ *
+ * Write the graph to the file, if it was changed.
+ *
+ * The graph is written to a new file that replaces the existing one only
+ * once it is complete and has been read back without errors. The existing
+ * file is kept as a backup. If anything fails the existing file is left in
+ * place and the graph remains marked as changed, so that a later sync tries
+ * again.
+ *
+ * Return value: non-0 on failure
+ */
 static int
 librdf_storage_file_sync(librdf_storage *storage)
 {
   librdf_storage_file_instance* context=(librdf_storage_file_instance*)storage->instance;
-  char *backup_name;
-  char *new_name;
+  char *backup_name = NULL;
+  char *new_name = NULL;
   librdf_serializer* serializer;
   FILE *fh;
-  int rc=0;
+  unsigned long errors_count;
+  int have_backup = 0;
+  int write_errno = 0;
+  int rc = 1;
 
   if(!context->changed)
     return 0;
@@ -292,82 +442,103 @@ librdf_storage_file_sync(librdf_storage *storage)
     context->changed=0;
     return 0;
   }
-  
-  backup_name=NULL;
 
-  if(!access((const char*)context->name, F_OK)) {
-    /* name"~\0" */
-    backup_name = LIBRDF_MALLOC(char*, context->name_len + 2);
-    if(!backup_name)
-      return 1;
-    strcpy(backup_name, (const char*)context->name);
-    backup_name[context->name_len]='~';
-    backup_name[context->name_len+1]='\0';
-
-    if(rename(context->name, backup_name) < 0) {
-      librdf_log(storage->world, 0, LIBRDF_LOG_ERROR, LIBRDF_FROM_STORAGE, NULL,
-                 "rename of '%s' to '%s' failed - %s",
-                 context->name, backup_name, strerror(errno));
-      LIBRDF_FREE(char*, backup_name);
-      return 1;
-    }
-  }
-  
+  /* name"~\0" */
+  backup_name = LIBRDF_MALLOC(char*, context->name_len + 2);
   /* name".new\0" */
   new_name = LIBRDF_MALLOC(char*, context->name_len + 5);
-  if(!new_name) {
-    LIBRDF_FREE(char*, backup_name);
-    return 1;
-  }
+  if(!backup_name || !new_name)
+    goto tidy;
 
+  strcpy(backup_name, (const char*)context->name);
+  strcpy(backup_name + context->name_len, "~");
   strcpy(new_name, (const char*)context->name);
-  strcpy(new_name+context->name_len, ".new");
+  strcpy(new_name + context->name_len, ".new");
 
   serializer = librdf_new_serializer(storage->world, context->format_name,
                                      NULL, NULL);
-  if(!serializer) {
-    LIBRDF_FREE(char*, new_name);
-    if(backup_name)
-      LIBRDF_FREE(char*, backup_name);
-    return 1;
-  }
-  
-  fh=fopen(new_name, "w+");
+  if(!serializer)
+    goto tidy;
+
+  fh = fopen(new_name, "w+");
   if(!fh) {
     librdf_log(storage->world, 0, LIBRDF_LOG_ERROR, LIBRDF_FROM_STORAGE, NULL,
                "failed to open file '%s' for writing - %s",
                new_name, strerror(errno));
-    rc=1;
-  } else {
-    librdf_serializer_serialize_model_to_file_handle(serializer, fh,
-                                                     context->uri,
-                                                     context->model);
-    fclose(fh);
+    librdf_free_serializer(serializer);
+    goto tidy;
   }
+
+  /* Serializers skip triples they cannot write and return success */
+  errors_count = storage->world->errors_count;
+  rc = librdf_serializer_serialize_model_to_file_handle(serializer, fh,
+                                                        context->uri,
+                                                        context->model);
+  if(errors_count != storage->world->errors_count)
+    rc = 1;
   librdf_free_serializer(serializer);
 
-  if(fh && rename(new_name, context->name) < 0) {
-    librdf_log(storage->world, 0, LIBRDF_LOG_ERROR, LIBRDF_FROM_STORAGE, NULL,
-               "rename of '%s' to '%s' failed - %s (%d)",
-               new_name, context->name, strerror(errno), errno);
-    fh=NULL;
-    rc=1;
+  /* a full disk may only show up when the last of the output is written */
+  if(fflush(fh)) {
+    write_errno = errno;
+    rc = 1;
+  }
+  if(ferror(fh))
+    rc = 1;
+  if(fclose(fh)) {
+    if(!write_errno)
+      write_errno = errno;
+    rc = 1;
   }
 
-  LIBRDF_FREE(char*, new_name);
-  
-  /* restore backup on failure (fh=NULL) */
-  if(!fh && backup_name && rename(backup_name, context->name) < 0) {
+  if(rc) {
+    librdf_log(storage->world, 0, LIBRDF_LOG_ERROR, LIBRDF_FROM_STORAGE, NULL,
+               "failed to write file '%s'%s%s", new_name,
+               write_errno ? " - " : "",
+               write_errno ? strerror(write_errno) : "");
+    remove(new_name);
+    goto tidy;
+  }
+
+  rc = 1;
+  if(librdf_storage_file_check(storage, new_name)) {
+    remove(new_name);
+    goto tidy;
+  }
+
+  if(!access((const char*)context->name, F_OK)) {
+    if(rename(context->name, backup_name) < 0) {
+      librdf_log(storage->world, 0, LIBRDF_LOG_ERROR, LIBRDF_FROM_STORAGE, NULL,
+                 "rename of '%s' to '%s' failed - %s",
+                 context->name, backup_name, strerror(errno));
+      remove(new_name);
+      goto tidy;
+    }
+    have_backup = 1;
+  }
+
+  if(rename(new_name, context->name) < 0) {
     librdf_log(storage->world, 0, LIBRDF_LOG_ERROR, LIBRDF_FROM_STORAGE, NULL,
                "rename of '%s' to '%s' failed - %s",
-               backup_name, context->name, strerror(errno));
-    rc=1;
+               new_name, context->name, strerror(errno));
+
+    /* restore the existing file */
+    if(have_backup && rename(backup_name, context->name) < 0)
+      librdf_log(storage->world, 0, LIBRDF_LOG_ERROR, LIBRDF_FROM_STORAGE, NULL,
+                 "rename of '%s' to '%s' failed - %s",
+                 backup_name, context->name, strerror(errno));
+    remove(new_name);
+    goto tidy;
   }
 
+  context->changed = 0;
+  rc = 0;
+
+  tidy:
+  if(new_name)
+    LIBRDF_FREE(char*, new_name);
   if(backup_name)
     LIBRDF_FREE(char*, backup_name);
-
-  context->changed=0;
 
   return rc;
 }

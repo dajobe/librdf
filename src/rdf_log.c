@@ -96,6 +96,9 @@ librdf_log_simple(librdf_world* world, int code,
     facility=LIBRDF_FROM_NONE;
   
   if(world) {
+    if(level == LIBRDF_LOG_ERROR || level == LIBRDF_LOG_FATAL)
+      world->errors_count++;
+
     if(world->log_handler) {
       world->log.code=code;
       world->log.level=level;
