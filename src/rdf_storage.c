@@ -1292,6 +1292,7 @@ librdf_storage_node_stream_to_node_create(librdf_storage* storage,
   
   stream=storage->factory->find_statements(storage, partial_statement);
   if(!stream) {
+    librdf_free_statement(partial_statement);
     librdf_storage_stream_to_node_iterator_finished(context);
     return librdf_new_empty_iterator(storage->world);
   }

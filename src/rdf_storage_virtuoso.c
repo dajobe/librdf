@@ -437,19 +437,19 @@ rdf2node(librdf_storage *storage, librdf_storage_virtuoso_connection *handle,
   rc = SQLGetStmtAttr(handle->hstmt, SQL_ATTR_IMP_ROW_DESC, &hdesc,
                       SQL_IS_POINTER, NULL);
   if(!SQL_SUCCEEDED(rc))
-      return NULL;
+    goto no_type;
 
   /* Get datatype of column 'col' in row */
   rc = SQLGetDescField(hdesc, col, SQL_DESC_COL_DV_TYPE, &dvtype, 
                        SQL_IS_INTEGER, NULL);
   if(!SQL_SUCCEEDED(rc))
-     return NULL;
+    goto no_type;
 
   /* Try to get timestamp / date / time / datetime value for column 'col' */
   rc = SQLGetDescField(hdesc, col, SQL_DESC_COL_DT_DT_TYPE, &dv_dt_type,
                        SQL_IS_INTEGER, NULL);
   if(!SQL_SUCCEEDED(rc))
-     return NULL;
+    goto no_type;
 
   /* FIXME Should be converted to these:
    *   SQL_DESC_COL_LITERAL_LANG and SQL_DESC_COL_LITERAL_TYPE
@@ -482,7 +482,7 @@ rdf2node(librdf_storage *storage, librdf_storage_virtuoso_connection *handle,
   rc = SQLGetDescField(hdesc, col, SQL_DESC_COL_LITERAL_ATTR, &flag,
                        SQL_IS_INTEGER, NULL);
   if(!SQL_SUCCEEDED(rc))
-     return NULL;
+    goto no_type;
 
   /* literal language ID (16 bits) */
   l_lang = (short)((flag >> 16) & 0xFFFF);
@@ -493,7 +493,7 @@ rdf2node(librdf_storage *storage, librdf_storage_virtuoso_connection *handle,
   rc = SQLGetDescField(hdesc, col, SQL_DESC_COL_BOX_FLAGS, &flag,
                        SQL_IS_INTEGER, NULL);
   if(!SQL_SUCCEEDED(rc))
-     return NULL;
+    goto no_type;
 
   switch(dvtype) {
     case VIRTUOSO_DV_STRING:
@@ -595,7 +595,7 @@ rdf2node(librdf_storage *storage, librdf_storage_virtuoso_connection *handle,
       break;
 
     case VIRTUOSO_DV_TIMESTAMP_OBJ: /* ? what is this */
-      return NULL;
+      break;
 
     case VIRTUOSO_DV_IRI_ID:
       node = librdf_new_node_from_literal(storage->world,
@@ -605,10 +605,22 @@ rdf2node(librdf_storage *storage, librdf_storage_virtuoso_connection *handle,
       break;
 
     default:
-      return NULL; /* printf("*unexpected result type %d*", dtp); */
+      break; /* unexpected result type */
   }
 
+  if(!node)
+    librdf_log(storage->world, 0, LIBRDF_LOG_ERROR, LIBRDF_FROM_STORAGE, NULL,
+               "Virtuoso result column %d with type %d could not be read",
+               col, dvtype);
+
   return node;
+
+  /* The drivers from Virtuoso 7.2.8 on reject every descriptor handle */
+  no_type:
+  librdf_log(storage->world, 0, LIBRDF_LOG_ERROR, LIBRDF_FROM_STORAGE, NULL,
+             "Virtuoso ODBC driver did not return the type of result column %d",
+             col);
+  return NULL;
 }
 
 
@@ -2376,10 +2388,12 @@ librdf_storage_virtuoso_find_statements_in_context(librdf_storage* storage,
     goto end;
   }
 
-  /* Get first statement, if any, and initialize stream */
+  /* Get first statement, if any, and initialize stream.  This only fails
+   * on an error; having no results is not a failure.
+   */
   if(librdf_storage_virtuoso_find_statements_in_context_next_statement(sos) ) {
     librdf_storage_virtuoso_find_statements_in_context_finished((void*)sos);
-    return librdf_new_empty_stream(storage->world);
+    goto end;
   }
 
 #ifdef VIRTUOSO_STORAGE_DEBUG
@@ -2719,9 +2733,13 @@ librdf_storage_virtuoso_get_contexts(librdf_storage* storage)
     goto end;
   }
 
-  /* Get first statement, if any, and initialize stream */
-  if(librdf_storage_virtuoso_get_contexts_next_context(gccontext) ||
-     !gccontext->current_context) {
+  /* Get first context, if any, and initialize iterator */
+  if(librdf_storage_virtuoso_get_contexts_next_context(gccontext)) {
+    librdf_storage_virtuoso_get_contexts_finished((void*)gccontext);
+    goto end;
+  }
+
+  if(!gccontext->current_context) {
     librdf_storage_virtuoso_get_contexts_finished((void*)gccontext);
     return librdf_new_empty_iterator(storage->world);
   }
