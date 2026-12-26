@@ -639,6 +639,107 @@ rdf2node(librdf_storage *storage, librdf_storage_virtuoso_connection *handle,
 }
 
 
+/*
+ * librdf_storage_virtuoso_check_iri:
+ * @storage: the storage
+ * @iri: string to use as an IRI
+ *
+ * INTERNAL - Check a string can be written inside <> in a SPARQL query
+ *
+ * SPARQL has no way to escape the characters that are not allowed in
+ * an IRI: \u escapes are decoded before the query is parsed.
+ *
+ * Return value: non-0 if the string cannot be used
+ **/
+static int
+librdf_storage_virtuoso_check_iri(librdf_storage *storage, const char *iri)
+{
+  const unsigned char *p;
+
+  for(p = (const unsigned char*)iri; *p; p++) {
+    if(*p <= 0x20 || strchr("<>\"{}|^`\\", *p)) {
+      librdf_log(storage->world, 0, LIBRDF_LOG_ERROR, LIBRDF_FROM_STORAGE, NULL,
+                 "Virtuoso query cannot use '%s' as a URI: character 0x%02X is not allowed",
+                 iri, *p);
+      return 1;
+    }
+  }
+
+  return 0;
+}
+
+
+/*
+ * librdf_storage_virtuoso_check_language:
+ * @storage: the storage
+ * @lang: literal language
+ *
+ * INTERNAL - Check a string can be written as a language in a SPARQL query
+ *
+ * Return value: non-0 if the string cannot be used
+ **/
+static int
+librdf_storage_virtuoso_check_language(librdf_storage *storage,
+                                       const char *lang)
+{
+  const char *p;
+
+  for(p = lang; *p; p++) {
+    if(!((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') ||
+         (*p >= '0' && *p <= '9') || *p == '-')) {
+      librdf_log(storage->world, 0, LIBRDF_LOG_ERROR, LIBRDF_FROM_STORAGE, NULL,
+                 "Virtuoso query cannot use '%s' as a language", lang);
+      return 1;
+    }
+  }
+
+  return 0;
+}
+
+
+/*
+ * librdf_storage_virtuoso_escape_literal:
+ * @output: buffer of at least 2 * strlen(@value) + 1 bytes
+ * @value: literal value
+ *
+ * INTERNAL - Escape a string to be written inside "" in a SPARQL query
+ *
+ * Return value: pointer to the NUL at the end of the output
+ **/
+static char*
+librdf_storage_virtuoso_escape_literal(char *output, const char *value)
+{
+  for(; *value; value++) {
+    char c = *value;
+
+    if(c == '\n')
+      c = 'n';
+    else if(c == '\r')
+      c = 'r';
+    else if(c == '\t')
+      c = 't';
+    else if(c != '"' && c != '\\') {
+      *output++ = c;
+      continue;
+    }
+    *output++ = '\\';
+    *output++ = c;
+  }
+  *output = '\0';
+
+  return output;
+}
+
+
+/*
+ * librdf_storage_virtuoso_node2string:
+ * @storage: the storage
+ * @node: node
+ *
+ * INTERNAL - Turn a node into a string that is safe to use in a SPARQL query
+ *
+ * Return value: new string or NULL on failure
+ **/
 static char*
 librdf_storage_virtuoso_node2string(librdf_storage *storage, librdf_node *node)
 {
@@ -650,6 +751,9 @@ librdf_storage_virtuoso_node2string(librdf_storage *storage, librdf_node *node)
     /* Get hash */
     char *uri = (char*)librdf_uri_as_counted_string(librdf_node_get_uri(node),
                                                     &nodelen);
+
+    if(librdf_storage_virtuoso_check_iri(storage, uri))
+      goto end;
 
     ret = LIBRDF_MALLOC(char*, nodelen + 3);
     if(!ret)
@@ -677,13 +781,17 @@ librdf_storage_virtuoso_node2string(librdf_storage *storage, librdf_node *node)
     if(datatype)
       datatypelen = strlen((const char*)datatype);
 
-    /* Create composite node string for hash generation */
-    ret = LIBRDF_MALLOC(char*, valuelen + langlen + datatypelen + 8);
+    if((lang && librdf_storage_virtuoso_check_language(storage, lang)) ||
+       (datatype && librdf_storage_virtuoso_check_iri(storage, datatype)))
+      goto end;
+
+    /* Create literal string; escaping can double the length of the value */
+    ret = LIBRDF_MALLOC(char*, valuelen * 2 + langlen + datatypelen + 8);
     if(!ret)
       goto end;
 
     strcpy(ret, "\"");
-    strcat(ret,(const char*)value);
+    librdf_storage_virtuoso_escape_literal(ret + 1, value);
     strcat(ret, "\"");
     if(lang && strlen(lang)) {
       strcat(ret, "@");
@@ -696,6 +804,9 @@ librdf_storage_virtuoso_node2string(librdf_storage *storage, librdf_node *node)
     }
   } else if(type == LIBRDF_NODE_TYPE_BLANK) {
     char *value = (char *)librdf_node_get_blank_identifier(node);
+
+    if(librdf_storage_virtuoso_check_iri(storage, value))
+      goto end;
 
     ret = LIBRDF_MALLOC(char*, strlen(value) + 5);
     if(!ret)
@@ -751,6 +862,9 @@ librdf_storage_virtuoso_context2string(librdf_storage *storage,
   if(node) {
     ctxt_node = librdf_storage_virtuoso_node2string(storage, node);
   } else {
+    if(librdf_storage_virtuoso_check_iri(storage, context->model_name))
+      return NULL;
+
     ctxt_node = LIBRDF_MALLOC(char*, strlen(context->model_name) + 4);
     
     if(!ctxt_node)
@@ -1359,6 +1473,9 @@ librdf_storage_virtuoso_size(librdf_storage* storage)
   fprintf(stderr, "librdf_storage_virtuoso_size \n");
 #endif
 
+  if(librdf_storage_virtuoso_check_iri(storage, context->model_name))
+    return -1;
+
   /* Get Virtuoso connection handle */
   handle = librdf_storage_virtuoso_get_handle(storage);
   if(!handle)
@@ -1913,7 +2030,7 @@ librdf_storage_virtuoso_context_contains_statement(librdf_storage* storage,
 
   ctxt_node = librdf_storage_virtuoso_context2string(storage, context_node);
   if(!ctxt_node) {
-    ret = 1;
+    ret = 0;
     goto end;
   }
 
@@ -2346,6 +2463,10 @@ librdf_storage_virtuoso_find_statements_in_context(librdf_storage* storage,
 
   if(subject) {
     s_subject = librdf_storage_virtuoso_node2string(storage, subject);
+    if(!s_subject) {
+      librdf_storage_virtuoso_find_statements_in_context_finished((void*)sos);
+      goto end;
+    }
     if(strlen(s_subject) == 0) {
       subject = NULL;
       LIBRDF_FREE(char*, (char*)s_subject);
@@ -2353,6 +2474,10 @@ librdf_storage_virtuoso_find_statements_in_context(librdf_storage* storage,
   }
   if(predicate) {
     s_predicate = librdf_storage_virtuoso_node2string(storage, predicate);
+    if(!s_predicate) {
+      librdf_storage_virtuoso_find_statements_in_context_finished((void*)sos);
+      goto end;
+    }
     if(strlen(s_predicate) == 0) {
       predicate = NULL;
       LIBRDF_FREE(char*, (char*)s_predicate);
@@ -2360,6 +2485,10 @@ librdf_storage_virtuoso_find_statements_in_context(librdf_storage* storage,
   }
   if(object) {
     s_object = librdf_storage_virtuoso_node2string(storage, object);
+    if(!s_object) {
+      librdf_storage_virtuoso_find_statements_in_context_finished((void*)sos);
+      goto end;
+    }
     if(strlen(s_object) == 0) {
       object = NULL;
       LIBRDF_FREE(char*, (char*)s_object);
@@ -2376,8 +2505,10 @@ librdf_storage_virtuoso_find_statements_in_context(librdf_storage* storage,
     s_object="?o";
 
   ctxt_node = librdf_storage_virtuoso_fcontext2string(storage, context_node);
-  if(!ctxt_node)
+  if(!ctxt_node) {
+    librdf_storage_virtuoso_find_statements_in_context_finished((void*)sos);
     goto end;
+  }
 
   query = LIBRDF_MALLOC(char*, strlen(find_statement) + 
                                strlen(ctxt_node) + strlen(s_subject) +
@@ -2428,11 +2559,11 @@ end:
     LIBRDF_FREE(char*, (char*)query);
   if(ctxt_node)
     LIBRDF_FREE(char*, (char*)ctxt_node);
-  if(subject)
+  if(subject && s_subject)
     LIBRDF_FREE(char*, (char*)s_subject);
-  if(predicate)
+  if(predicate && s_predicate)
     LIBRDF_FREE(char*, (char*)s_predicate);
-  if(object)
+  if(object && s_object)
     LIBRDF_FREE(char*, (char*)s_object);
 
   return stream;
