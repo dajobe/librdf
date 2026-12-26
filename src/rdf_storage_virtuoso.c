@@ -2189,12 +2189,17 @@ librdf_storage_virtuoso_serialise(librdf_storage* storage)
 {
   librdf_storage_virtuoso_instance* context;
   librdf_node *node;
+  librdf_stream *stream;
 
   context = (librdf_storage_virtuoso_instance*)storage->instance;
 
   node = librdf_new_node_from_uri_string(storage->world,(const unsigned char*)context->model_name);
 
-  return librdf_storage_virtuoso_find_statements_in_context(storage,NULL,node);
+  stream = librdf_storage_virtuoso_find_statements_in_context(storage, NULL,
+                                                              node);
+  librdf_free_node(node);
+
+  return stream;
 }
 
 
@@ -2237,13 +2242,17 @@ librdf_storage_virtuoso_find_statements(librdf_storage* storage,
 {
   librdf_storage_virtuoso_instance* context;
   librdf_node *node;
+  librdf_stream *stream;
 
   context = (librdf_storage_virtuoso_instance*)storage->instance;
 
   node = librdf_new_node_from_uri_string(storage->world,(const unsigned char*)context->model_name);
 
-  return librdf_storage_virtuoso_find_statements_in_context(storage, statement,
-                                                            node);
+  stream = librdf_storage_virtuoso_find_statements_in_context(storage,
+                                                              statement, node);
+  librdf_free_node(node);
+
+  return stream;
 }
 
 
