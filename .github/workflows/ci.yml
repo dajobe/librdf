@@ -16,7 +16,8 @@ permissions:
   contents: read
 
 env:
-  # MySQL is left out, since the MySQL store does not compile with MySQL 8
+  # The MySQL and PostgreSQL stores are only built, since testing them
+  # needs a server
   PACKAGES: >-
     autoconf
     automake
@@ -25,6 +26,7 @@ env:
     gtk-doc-tools
     libdb-dev
     libltdl-dev
+    libmysqlclient-dev
     libpq-dev
     libsqlite3-dev
     libtool
@@ -78,7 +80,7 @@ jobs:
         run: .github/scripts/install-deps.sh
 
       - name: Configure
-        run: ./autogen.sh --disable-gtk-doc --with-mysql=no
+        run: ./autogen.sh --disable-gtk-doc
 
       - name: Build
         run: make
@@ -103,7 +105,7 @@ jobs:
             $PACKAGES libraptor2-dev librasqal3-dev
 
       - name: Configure with gtk-doc
-        run: ./autogen.sh --enable-gtk-doc --with-mysql=no
+        run: ./autogen.sh --enable-gtk-doc
 
       - name: Build
         run: make

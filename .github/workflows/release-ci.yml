@@ -19,8 +19,7 @@ jobs:
         uses: actions/checkout@v6
 
       # groff generates the HTML manual page and pandoc generates the text
-      # files in the tarball. MySQL is left out, since the MySQL store does
-      # not compile with MySQL 8.
+      # files in the tarball.
       - name: Install dependencies
         run: |
           sudo apt-get update
@@ -37,6 +36,7 @@ jobs:
             libltdl-dev \
             libmhash-dev \
             libmpfr-dev \
+            libmysqlclient-dev \
             libpcre2-dev \
             libpq-dev \
             libsqlite3-dev \
@@ -53,7 +53,7 @@ jobs:
         run: .github/scripts/install-deps.sh
 
       - name: Configure
-        run: ./autogen.sh --enable-gtk-doc --with-mysql=no
+        run: ./autogen.sh --enable-gtk-doc
 
       - name: Build
         run: make
@@ -88,7 +88,7 @@ jobs:
           rm -rf "$page" fake dist.log
 
       - name: Distribution check
-        run: make distcheck DISTCHECK_CONFIGURE_FLAGS="--enable-gtk-doc --with-mysql=no"
+        run: make distcheck DISTCHECK_CONFIGURE_FLAGS="--enable-gtk-doc"
 
       - name: Upload source tarball
         uses: actions/upload-artifact@v7
@@ -117,6 +117,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential \
             libdb-dev \
+            libmysqlclient-dev \
             libpq-dev \
             libraptor2-dev \
             librasqal3-dev \
@@ -140,7 +141,7 @@ jobs:
 
       - name: Configure
         working-directory: tarball
-        run: ./configure --prefix="$PWD/../install" --with-mysql=no
+        run: ./configure --prefix="$PWD/../install"
 
       - name: Build
         working-directory: tarball

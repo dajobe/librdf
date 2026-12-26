@@ -37,6 +37,7 @@ jobs:
             gtk-doc-tools \
             libdb-dev \
             libltdl-dev \
+            libmysqlclient-dev \
             libpq-dev \
             libraptor2-dev \
             librasqal3-dev \
@@ -45,10 +46,8 @@ jobs:
             pkg-config \
             python3
 
-      # MySQL is left out, since the MySQL store does not compile with
-      # MySQL 8
       - name: Configure
-        run: ./autogen.sh --disable-gtk-doc --with-mysql=no
+        run: ./autogen.sh --disable-gtk-doc
 
       # CodeQL analyzes everything compiled after this step, so the
       # configure checks come before it
