@@ -2770,6 +2770,7 @@ librdf_storage_virtuoso_get_contexts_next_context(void* context)
   /* Free old context node, if allocated */
   if(gccontext->current_context)
     librdf_free_node(gccontext->current_context);
+  gccontext->current_context = NULL;
 
   colNum = 1;
   data = vGetDataCHAR(gccontext->storage->world, gccontext->handle, colNum,

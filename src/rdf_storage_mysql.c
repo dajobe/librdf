@@ -2662,6 +2662,7 @@ LEFT JOIN Literals AS L ON S.Context=L.ID";
     librdf_log(gccontext->storage->world, 0, LIBRDF_LOG_ERROR, LIBRDF_FROM_STORAGE, NULL,
                "MySQL query failed: %s",
                mysql_error(gccontext->handle));
+    LIBRDF_FREE(char*, query);
     librdf_storage_mysql_get_contexts_finished((void*)gccontext);
     return NULL;
   }
@@ -2707,6 +2708,7 @@ librdf_storage_mysql_get_contexts_next_context(void* context)
     /* Free old context node, if allocated */
     if(gccontext->current_context)
       librdf_free_node(gccontext->current_context);
+    gccontext->current_context=NULL;
     /* Resource, Bnode or Literal? */
     if(row[0]) {
       if(!(node=librdf_new_node_from_uri_string(gccontext->storage->world,

@@ -2441,6 +2441,7 @@ librdf_storage_postgresql_get_contexts_next_context(void* context)
     /* Free old context node, if allocated */
     if(gccontext->current_context)
       librdf_free_node(gccontext->current_context);
+    gccontext->current_context=NULL;
     /* Resource, Bnode or Literal? */
     if(row[0]) {
       if(!(node=librdf_new_node_from_uri_string(gccontext->storage->world,
