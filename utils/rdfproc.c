@@ -279,6 +279,9 @@ main(int argc, char *argv[])
   unsigned int i;
   int rc;
   int transactions=0;
+  int parse_failed=0;
+  unsigned long errors_count;
+  int add_failed=0;
   char *storage_name=(char*)default_storage_name;
   char *storage_options=(char*)default_storage_options;
   char *storage_password=NULL;
@@ -695,8 +698,9 @@ main(int argc, char *argv[])
     return(1);
   }
 
-  if(transactions)
-    librdf_model_transaction_start(model);
+  /* only commit a transaction that the store was able to start */
+  if(transactions && librdf_model_transaction_start(model))
+    transactions = 0;
 
   /* Do this or gcc moans */
   stream=NULL;
@@ -718,7 +722,10 @@ main(int argc, char *argv[])
       {
         raptor_iostream *iostr;
         iostr = raptor_new_iostream_to_file_handle(world->raptor_world_ptr, stdout);
-        librdf_model_write(model, iostr);
+        if(librdf_model_write(model, iostr)) {
+          fprintf(stderr, "%s: Failed to print the graph\n", program);
+          rc = 1;
+        }
         raptor_free_iostream(iostr);
       }
       break;
@@ -734,6 +741,7 @@ main(int argc, char *argv[])
       uri=librdf_new_uri(world, uri_string);
       if(!uri) {
         fprintf(stderr, "%s: Failed to create URI from %s\n", program, argv[0]);
+        rc = 1;
         break;
       }
       
@@ -742,6 +750,7 @@ main(int argc, char *argv[])
         fprintf(stderr, "%s: Failed to create new parser %s\n", program,
                 argv[1]);
         librdf_free_uri(uri);
+        rc = 1;
         break;
       }
       if(verbosity)
@@ -756,6 +765,7 @@ main(int argc, char *argv[])
           if(!base_uri) {
             fprintf(stderr, "%s: Failed to create base URI from %s\n", program,
                     argv[2]);
+            rc = 1;
             break;
           }
         }
@@ -777,34 +787,44 @@ main(int argc, char *argv[])
         base_uri=librdf_new_uri_from_uri(uri);
 
       rc=0;
+      errors_count = world->errors_count;
 
       if(type == CMD_PARSE_MODEL && !target) {
         if(librdf_parser_parse_into_model(parser, uri, base_uri, model)) {
           fprintf(stderr, "%s: Failed to parse into the graph\n", program);
-          rc=1;
+          parse_failed = 1;
         }
       } else {
         /* either CMD_PARSE_STREAM or it's a parse into context */
         count=0;
         if(!(stream=librdf_parser_parse_as_stream(parser, uri, base_uri))) {
           fprintf(stderr, "%s: Failed to parse RDF as stream\n", program);
+          parse_failed = 1;
         } else {
           while(!librdf_stream_end(stream)) {
             librdf_statement *statement=librdf_stream_get_object(stream);
             if(!statement) {
               fprintf(stderr, "%s: librdf_stream_next returned NULL\n", program);
+              parse_failed = 1;
               break;
             }
           
             if(target)  /* context node */
-              librdf_model_context_add_statement(model, target, statement);
+              rc = librdf_model_context_add_statement(model, target, statement);
             else
-              librdf_model_add_statement(model, statement);
-            count++;
+              rc = librdf_model_add_statement(model, statement);
+            if(rc)
+              add_failed++;
+            else
+              count++;
             librdf_stream_next(stream);
           }
-          librdf_free_stream(stream);  
+          librdf_free_stream(stream);
         }
+
+        if(add_failed)
+          fprintf(stderr, "%s: Failed to add %d triples to the graph\n",
+                  program, add_failed);
 
         if(target) {
           librdf_free_node(target);
@@ -816,7 +836,11 @@ main(int argc, char *argv[])
         rc=1;
       }
 
-      if(rc) {
+      /* Some parsers skip over errors and return success */
+      if(errors_count != world->errors_count)
+        parse_failed = 1;
+
+      if(rc || parse_failed) {
         librdf_uri* error_count_uri=librdf_new_uri(world, (const unsigned char*)LIBRDF_PARSER_FEATURE_ERROR_COUNT);
         librdf_uri* warning_count_uri=librdf_new_uri(world, (const unsigned char*)LIBRDF_PARSER_FEATURE_WARNING_COUNT);
         librdf_node* error_count_node;
@@ -851,7 +875,7 @@ main(int argc, char *argv[])
          
         librdf_free_uri(error_count_uri);
         librdf_free_uri(warning_count_uri);
-        rc = (error_count == 0) ? 0 : 1;
+        rc = (error_count == 0 && !parse_failed && !add_failed) ? 0 : 1;
       }
       
       librdf_free_parser(parser);
@@ -885,6 +909,7 @@ main(int argc, char *argv[])
           if(!uri) {
             fprintf(stderr, "%s: Failed to create URI from %s\n", program,
                     argv[1]);
+            rc = 1;
             break;
           }
         }
@@ -900,6 +925,7 @@ main(int argc, char *argv[])
             if(!base_uri) {
               fprintf(stderr, "%s: Failed to create base URI from %s\n",
                       program, argv[3]);
+              rc = 1;
               break;
             }
           }
@@ -911,11 +937,15 @@ main(int argc, char *argv[])
           fprintf(stderr, "%s: Failed to create new serializer name %s, uri %s, mime type %s\n", program, argv[0], argv[1], argv[2]);
           if(uri)
             librdf_free_uri(uri);
+          rc = 1;
           break;
         }
 
-        librdf_serializer_serialize_model_to_file_handle(serializer, stdout,
-                                                         NULL, model);
+        if(librdf_serializer_serialize_model_to_file_handle(serializer, stdout,
+                                                            NULL, model)) {
+          fprintf(stderr, "%s: Failed to serialize the graph\n", program);
+          rc = 1;
+        }
 
         librdf_free_serializer(serializer);
         if(uri)
@@ -938,6 +968,7 @@ main(int argc, char *argv[])
         if(!uri) {
           fprintf(stderr, "%s: Failed to create URI from %s\n", program,
                   argv[1]);
+          rc = 1;
           break;
         }
       }
@@ -963,6 +994,7 @@ main(int argc, char *argv[])
         if(!uri) {
           fprintf(stderr, "%s: Failed to create URI from %s\n", program,
                   argv[1]);
+          rc = 1;
           break;
         }
       }
@@ -974,6 +1006,7 @@ main(int argc, char *argv[])
                 argv[2]);
         if(uri)
           librdf_free_uri(uri);
+        rc = 1;
         break;
       }
 
@@ -984,6 +1017,7 @@ main(int argc, char *argv[])
           librdf_free_uri(uri);
         librdf_free_query(query);
         query=NULL;
+        rc = 1;
         break;
       }
 
@@ -1002,8 +1036,11 @@ main(int argc, char *argv[])
                                                         NULL /* mime type */,
                                                         NULL /* format_uri */);
 
-        librdf_query_results_formatter_write(iostr, formatter, results, 
-                                             base_uri);
+        if(librdf_query_results_formatter_write(iostr, formatter, results,
+                                                base_uri)) {
+          fprintf(stderr, "%s: Failed to write query results\n", program);
+          rc = 1;
+        }
 
         librdf_free_query_results_formatter(formatter);
         raptor_free_iostream(iostr);
@@ -1064,7 +1101,10 @@ main(int argc, char *argv[])
          fprintf(stderr, "%s: Failed to get query results graph\n", program);
          return(1);
        }
-       librdf_model_add_statements(tmp_model, stream);
+       if(librdf_model_add_statements(tmp_model, stream)) {
+         fprintf(stderr, "%s: Failed to store query results graph\n", program);
+         rc = 1;
+       }
        librdf_free_stream(stream);
 
        if(verbosity)
@@ -1081,7 +1121,12 @@ main(int argc, char *argv[])
          return(1);
        }
 
-       librdf_serializer_serialize_model_to_file_handle(serializer, stdout, NULL, tmp_model);
+       if(librdf_serializer_serialize_model_to_file_handle(serializer, stdout,
+                                                           NULL, tmp_model)) {
+         fprintf(stderr, "%s: Failed to serialize query results graph\n",
+                 program);
+         rc = 1;
+       }
        librdf_free_serializer(serializer);
        librdf_free_model(tmp_model);
        librdf_free_storage(tmp_storage);
@@ -1144,7 +1189,8 @@ main(int argc, char *argv[])
           fprintf(stderr,
                   "%s: cannot have missing triple parts for %s\n", program, cmd);
           librdf_free_statement(partial_statement);
-        break;
+          rc = 1;
+          break;
         }
       }
 
@@ -1195,6 +1241,7 @@ main(int argc, char *argv[])
                       program, argv[2]);
               librdf_free_query(query);
               query=NULL;
+              rc = 1;
               break;
             }
             stream=librdf_query_results_as_stream(results);
@@ -1203,6 +1250,7 @@ main(int argc, char *argv[])
           if(!stream) {
             fprintf(stderr, "%s: %s returned no results (NULL stream)\n",
                     program, commands[type].name);
+            rc = 1;
           } else {
             count=0;
             while(!librdf_stream_end(stream)) {
@@ -1211,6 +1259,7 @@ main(int argc, char *argv[])
               if(!statement) {
                 fprintf(stderr, "%s: librdf_stream_next returned NULL\n",
                         program);
+                rc = 1;
                 break;
               }
 
@@ -1310,6 +1359,7 @@ main(int argc, char *argv[])
       iterator=librdf_model_get_sources(model, arc, target);
       if(!iterator) {
         fprintf(stderr, "%s: Failed to get sources\n", program);
+        rc = 1;
         break;
       }
       
@@ -1335,6 +1385,7 @@ main(int argc, char *argv[])
         iterator=librdf_model_get_arcs(model, source, target);
         if(!iterator) {
           fprintf(stderr, "Failed to get arcs\n");
+          rc = 1;
           break;
         }
       }
@@ -1356,6 +1407,7 @@ main(int argc, char *argv[])
         iterator=librdf_model_get_targets(model, source, arc);
         if(!iterator) {
           fprintf(stderr, "%s: Failed to get targets\n", program);
+          rc = 1;
           break;
         }
       }
@@ -1457,6 +1509,7 @@ main(int argc, char *argv[])
       if(!iterator) {
         fprintf(stderr, "%s: Failed to get arcs in/out\n", program);
         librdf_free_node(source);
+        rc = 1;
         break;
       }
 
@@ -1467,6 +1520,7 @@ main(int argc, char *argv[])
         if(!node) {
           fprintf(stderr, "%s: librdf_iterator_get_next returned NULL\n",
                   program);
+          rc = 1;
           break;
         }
         
@@ -1538,6 +1592,7 @@ main(int argc, char *argv[])
       iterator=librdf_model_get_contexts(model);
       if(!iterator) {
         fprintf(stderr, "%s: Failed to get contexts\n", program);
+        rc = 1;
         break;
       }
       
@@ -1547,6 +1602,7 @@ main(int argc, char *argv[])
         if(!node) {
           fprintf(stderr, "%s: librdf_iterator_get_next returned NULL\n",
                   program);
+          rc = 1;
           break;
         }
         
@@ -1588,7 +1644,11 @@ main(int argc, char *argv[])
                                                         stdout, NULL,
                                                         output_model)) {
       fprintf(stderr, "%s: Failed to serialize output model\n", program);
-    };
+      /* It is empty for commands that do not return triples, and some
+       * syntaxes cannot write an empty graph */
+      if(librdf_model_size(output_model))
+        rc = 1;
+    }
     librdf_free_serializer(output_serializer);
     librdf_free_model(output_model);
     librdf_free_storage(output_storage);
@@ -1597,8 +1657,16 @@ main(int argc, char *argv[])
   
   librdf_free_hash(options);
 
-  if(transactions)
-    librdf_model_transaction_commit(model);
+  if(transactions && librdf_model_transaction_commit(model)) {
+    fprintf(stderr, "%s: Failed to commit the transaction\n", program);
+    rc = 1;
+  }
+
+  /* freeing the store saves it too but cannot report a failure */
+  if(librdf_model_sync(model)) {
+    fprintf(stderr, "%s: Failed to save the graph\n", program);
+    rc = 1;
+  }
 
   librdf_free_model(model);
   librdf_free_storage(storage);
@@ -1609,6 +1677,11 @@ main(int argc, char *argv[])
   librdf_memory_report(stderr);
 #endif
 	
-  /* keep gcc -Wall happy */
+  /* a full disk may only show up when the last of the output is written */
+  if(fflush(stdout) || ferror(stdout)) {
+    fprintf(stderr, "%s: Failed to write output\n", program);
+    rc = 1;
+  }
+
   return(rc);
 }
