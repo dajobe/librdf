@@ -41,6 +41,18 @@
 
 #include <redland.h>
 
+
+/**
+ * SECTION:digest
+ * @section_id: redland-digest
+ * @title: Digests
+ * @short_description: Content digests.
+ *
+ * Create a message digest over a block of data.  Includes implementations
+ * of MD5, RMD160 and SHA1.
+ */
+
+
 #ifndef STANDALONE
 /* prototypes for helper functions */
 static void librdf_delete_digest_factories(librdf_world* world);

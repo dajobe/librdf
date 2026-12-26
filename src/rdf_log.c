@@ -51,6 +51,20 @@
 #include <redland.h>
 
 
+/**
+ * SECTION:log
+ * @section_id: redland-log
+ * @title: Logging
+ * @short_description: Message and error logging.
+ *
+ * Provides structured access to debug, information, warning and error
+ * messages from the libraries.  Structured information is most often
+ * used from errors such as parsing where file or URI and line numbers
+ * can be returned via a #raptor_locator object pointer found by
+ * librdf_log_message_locator() on the #librdf_log_message.
+ */
+
+
 static const char * const log_level_names[LIBRDF_LOG_LAST+1]={
   "none", "debug", "info", "warning", "error", "fatal"
 };

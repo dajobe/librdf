@@ -43,6 +43,19 @@
 #include <redland.h>
 
 
+/**
+ * SECTION:serializer
+ * @section_id: redland-serializer
+ * @title: Serializers
+ * @short_description: RDF serializers from triples to syntax.
+ *
+ * Provides class to create serializers to turn RDF graphs into syntax
+ * in either files or strings.  Serializer features can be set, which
+ * are passed down to Raptor and errors and warnings that are returned
+ * can be retrieved by callbacks.
+ */
+
+
 #ifndef STANDALONE
 
 /**

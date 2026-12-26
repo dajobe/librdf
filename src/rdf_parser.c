@@ -40,6 +40,20 @@
 #include <redland.h>
 
 
+/**
+ * SECTION:parser
+ * @section_id: redland-parser
+ * @title: Parsers
+ * @short_description: RDF parsers from syntax to triples.
+ *
+ * Provides classes to create parsers and parse syntaxes from URIs or a
+ * string into RDF graphs (#librdf_model) or sequences of triples
+ * (#librdf_stream).  Parser features can be set, which are passed down
+ * to Raptor and errors and warnings that are returned can be retrieved
+ * by callbacks.
+ */
+
+
 #ifndef STANDALONE
 
 /**

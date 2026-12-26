@@ -44,6 +44,20 @@
 #include <redland.h>
 
 
+/**
+ * SECTION:uri
+ * @section_id: redland-uri
+ * @title: URI
+ * @short_description: URI class
+ *
+ * A class for absolute URIs and relative URI computation utility
+ * functions.  Only absolute URIs are provided, with no current access
+ * to internals of URIs such as URI scheme, path, authority.  Relative
+ * URIs can be generated against some base or turned to and from local
+ * filenames.
+ */
+
+
 #ifndef STANDALONE
 
 /* class methods */

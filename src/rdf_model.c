@@ -39,6 +39,19 @@
 
 #include <redland.h>
 
+
+/**
+ * SECTION:model
+ * @section_id: redland-model
+ * @title: RDF Graph (librdf_model)
+ * @short_description: RDF graph (set of triples) API.
+ *
+ * The main user API class for Redland, providing access to the RDF
+ * graph and the triples in it (#librdf_statement), storage, parsing,
+ * serializing and querying.
+ */
+
+
 #ifndef STANDALONE
 
 /**

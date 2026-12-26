@@ -71,6 +71,14 @@ extern "C" {
 #  endif
 #endif
 
+/**
+ * REDLAND_DEPRECATED:
+ *
+ * When defined before a function, indicates that the function
+ * has been deprecated and may be replaced in a future release.
+ * With some versions of gcc this may give a compilation warning.
+ */
+
 /* Use gcc 3.1+ feature to allow marking of deprecated API calls.
  * This gives a warning during compiling.
  */

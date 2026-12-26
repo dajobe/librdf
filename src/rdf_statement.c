@@ -38,6 +38,19 @@
 
 #include <redland.h>
 
+
+/**
+ * SECTION:statement
+ * @section_id: redland-statement
+ * @title: RDF Triple (librdf_statement)
+ * @short_description: RDF Triple.
+ *
+ * An object representing an RDF Triple of three RDF terms (#librdf_node).
+ * Triples can be created, accessed, destroyed and en/decoded into a binary
+ * form for use in storage.
+ */
+
+
 #ifndef STANDALONE
 
 

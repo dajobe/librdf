@@ -46,6 +46,18 @@
 #include <rdf_hash.h>
 #include <rdf_heuristics.h>
 
+
+/**
+ * SECTION:hash
+ * @section_id: redland-hash
+ * @title: Hashes
+ * @short_description: Key:Value hashes or dictionaries.
+ *
+ * Interface to implementations of key:value hashes either in memory, on
+ * disk and with persistence.  Keys may have multiple and duplicate values.
+ */
+
+
 #ifndef STANDALONE
 
 /* prototypes for helper functions */

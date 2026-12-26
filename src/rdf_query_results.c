@@ -47,6 +47,23 @@
 
 
 /**
+ * SECTION:query_results
+ * @section_id: redland-query-results
+ * @title: Query results
+ * @short_description: RDF query results.
+ *
+ * The results of an #librdf_query execution as a sequence of individual
+ * results, an RDF graph as a sequence of triples or a boolean.  For
+ * variable binding results, the binding names and values can be read in
+ * multiple forms and the number of results returned as well as the
+ * current result moved to the next.  For an RDF graph result, the
+ * stream of triples can be returned. For a boolean result, the value
+ * can be returned.  All results can be turned into a string XML format
+ * based on the SPARQL XML results format which can also be written to a file.
+ */
+
+
+/**
  * librdf_query_results_get_count:
  * @query_results: #librdf_query_results query results
  *

@@ -36,6 +36,19 @@
 #include <redland.h>
 
 
+/**
+ * SECTION:iterator
+ * @section_id: redland-iterator
+ * @title: Iterator
+ * @short_description: Iterate a sequence of objects across some other object.
+ *
+ * Provides a way to operate across a sequence of objects that are
+ * generated one-by-one on demand.  The returned objects can be of any
+ * type but the main public methods are on the #librdf_model classs and
+ * return sequence of #librdf_node objects such as librdf_model_get_sources().
+ */
+
+
 #ifndef STANDALONE
 /* prototypes of local helper functions */
 static void* librdf_iterator_update_current_element(librdf_iterator* iterator);

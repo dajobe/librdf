@@ -47,6 +47,18 @@
 #include <rdf_storage.h>
 
 
+/**
+ * SECTION:storage
+ * @section_id: redland-storage
+ * @title: Triple stores
+ * @short_description: RDF Triple stores
+ *
+ * Provides classes to create triple stores to back the RDF graph
+ * interface (#librdf_model).  Most of the methods are for implementing
+ * the RDF model API and have the same name.
+ */
+
+
 #ifndef STANDALONE
 
 /* prototypes for functions implementing get_sources, arcs, targets

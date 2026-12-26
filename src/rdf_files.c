@@ -50,6 +50,17 @@
 
 #include <redland.h>
 
+
+/**
+ * SECTION:files
+ * @section_id: redland-files
+ * @title: Files
+ * @short_description: File utility functions.
+ *
+ * Portable utility functions for handling files.
+ */
+
+
 #ifndef STANDALONE
 
 

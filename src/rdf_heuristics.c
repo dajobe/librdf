@@ -43,6 +43,17 @@
 #include <redland.h>
 
 
+/**
+ * SECTION:heuristics
+ * @section_id: redland-heuristics
+ * @title: Heuristics
+ * @short_description: Utility heuristic functions.
+ *
+ * Various utility functions for performing heuristics such as
+ * generating a name, guessing if a string is a URI or RDF literal.
+ */
+
+
 #ifndef STANDALONE
 /**
  * librdf_heuristic_is_blank_node:

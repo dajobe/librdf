@@ -43,6 +43,41 @@
 #include <redland.h>
 #include <rdf_node.h>
 
+
+/**
+ * SECTION:concepts
+ * @section_id: redland-concepts
+ * @title: Concepts
+ * @short_description: Pre-defined URIS and Nodes in the RDF namespaces.
+ * @see_also: <para><ulink url="http://www.w3.org/TR/2004/REC-rdf-schema-20040210/">RDF Vocabulary Description Language 1.0: RDF Schema</ulink>, Graham Klyne and Jeremy J. Carroll, Editors, W3C Recommendation, 10 February 2004.</para>
+ * <para><ulink url="http://www.w3.org/TR/2004/REC-rdf-concepts-20040210/">Resource Description Framework (RDF): Concepts and Abstract Syntax</ulink>, Dan Brickley and R. V. Guha, Editors, W3C Recommendation, 10 February 2004.</para>
+ *
+ * This module presents RDF concepts from either the RDF namespace
+ * <ulink url="http://www.w3.org/1999/02/22-rdf-syntax-ns#">http://www.w3.org/1999/02/22-rdf-syntax-ns#</ulink>
+ * or the RDF Schema namespace
+ * <ulink url="http://www.w3.org/2000/01/rdf-schema#">http://www.w3.org/2000/01/rdf-schema#</ulink>
+ *
+ * This list includes both syntax terms such as
+ * <literal>rdf:li</literal> as well as model concepts (RDF
+ * properties or classes) such as <literal>rdf:Seq</literal>
+ *
+ * These are used in code using two lists of macros to get fast
+ * pointers to #librdf_node or #librdf_uri objects for the concept.
+ * These should be copied with the appropriate #librdf_node
+ * or #librdf_uri class copy constructors before use.
+ *
+ * <example id="redland-example-rdfconcept">
+ * <title>Using macros to get a node and URI for an RDF concept</title>
+ * <programlisting>
+ *   #include &lt;redland.h&gt;
+ *   ...
+ *   librdf_node* n=librdf_new_node_from_node(LIBRDF_MS_value);
+ *   librdf_uri* u=librdf_new_uri_from_uri(LIBRDF_MS_value_URI);
+ * </programlisting>
+ * </example>
+ */
+
+
 #ifndef STANDALONE
 
 /* FIXME: All the stuff here and in rdf_concepts.h should be machine

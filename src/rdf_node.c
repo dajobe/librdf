@@ -41,6 +41,15 @@
 #include <rdf_utf8.h>
 
 
+/**
+ * SECTION:node
+ * @section_id: redland-node
+ * @title: RDF term (librdf_node)
+ * @short_description: RDF triple component
+ *
+ * The (subject, predicate, object) parts of an RDF triple.
+ */
+
 
 #ifndef STANDALONE
 

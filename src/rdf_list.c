@@ -41,6 +41,16 @@
 #include <rdf_list_internal.h>
 
 
+/**
+ * SECTION:list
+ * @section_id: redland-list
+ * @title: List
+ * @short_description: Simple list class.
+ *
+ * A simple list class used internally.
+ */
+
+
 /* prototypes for local functions */
 static librdf_list_node* librdf_list_find_node(librdf_list* list, void *data);
 

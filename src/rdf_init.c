@@ -63,6 +63,18 @@
 #include <ltdl.h>
 #endif
 
+
+/**
+ * SECTION:general
+ * @section_id: redland-general
+ * @title: General
+ * @short_description: Static variables and memory handling.
+ *
+ * Static variables for version numbers and strings, copyright strings and
+ * home page.  Functions for in-library memory allocation and deallocation.
+ */
+
+
 #ifndef STANDALONE
 
 const char * const librdf_short_copyright_string = "Copyright 2000-2012 David Beckett. Copyright 2000-2005 University of Bristol";
@@ -114,6 +126,15 @@ const unsigned int librdf_version_release = LIBRDF_VERSION_RELEASE;
 const unsigned int librdf_version_decimal = LIBRDF_VERSION_DECIMAL;
 
 
+/**
+ * SECTION:world
+ * @section_id: redland-world
+ * @title: World
+ * @short_description: Initialisation and termination of library
+ *
+ * The Redland #librdf_world class handles startup and termination of
+ * the library and cleanup of all allocated resources.
+ */
 
 
 /**

@@ -43,6 +43,19 @@
 #include <rdf_utf8.h>
 
 
+/**
+ * SECTION:unicode
+ * @section_id: redland-unicode
+ * @title: Unicode
+ * @short_description: Unicode utility functions.
+ *
+ * Utility functions to convert between UTF-8, full Unicode and Latin-1.
+ * Redland uses UTF-8 for all string formats (except where noted) but
+ * these may need to be converted to other Unicode encodings or downgraded
+ * with loss to Latin-1.
+ */
+
+
 #ifndef STANDALONE
 
 /**

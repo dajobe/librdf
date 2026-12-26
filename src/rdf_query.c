@@ -43,6 +43,18 @@
 #include <rdf_query.h>
 
 
+/**
+ * SECTION:query
+ * @section_id: redland-query
+ * @title: Querying
+ * @short_description: RDF query languages and execution.
+ *
+ * Provides classes to create query objects and to execute them over
+ * an RDF graph (#librdf_model) returning a #librdf_query_results
+ * Query result limits and offsets can be set.
+ */
+
+
 #ifndef STANDALONE
 
 /* prototypes for helper functions */
