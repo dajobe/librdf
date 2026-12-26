@@ -123,6 +123,9 @@ librdf_utf8_to_unicode_char(librdf_unichar *output, const unsigned char *input,
  * Unicode (characters 0x00-0xff).  Out of range characters are
  * replaced with @discard unless it is NUL (\0).
  *
+ * Conversion stops at the first NUL or after @length bytes.  It fails
+ * if the last character is cut short.
+ *
  * If @output_length is not NULL, the returned string length will be
  * stored there.
  *
@@ -139,10 +142,17 @@ librdf_utf8_to_latin1_2(const unsigned char *input, size_t length,
   unsigned char *output;
 
   i = 0;
-  while(input[i]) {
+  while(i < length && input[i]) {
     int size = raptor_unicode_utf8_string_get_char(&input[i], length - i, NULL);
-    if(size <= 0)
+    /* The size is from the first byte only so fail if the last
+     * character is cut short by the end of the buffer or a NUL
+     */
+    if(size <= 0 || LIBRDF_GOOD_CAST(size_t, size) > length - i)
       return NULL;
+    for(j = 1; j < LIBRDF_GOOD_CAST(size_t, size); j++) {
+      if(!input[i + j])
+        return NULL;
+    }
 
     i += LIBRDF_GOOD_CAST(size_t, size);
   }
@@ -233,7 +243,9 @@ librdf_utf8_to_latin1(const unsigned char *input, int length,
  * 
  * Converts the given ISO Latin-1 string to an UTF-8 encoded string
  * representing the same content.  This is lossless.
- * 
+ *
+ * Conversion stops at the first NUL or after @length bytes.
+ *
  * If @output_length is not NULL, the returned string length will be
  * stored there.
  *
@@ -248,8 +260,8 @@ librdf_latin1_to_utf8_2(const unsigned char *input, size_t length,
   size_t j;
   unsigned char *output;
 
-  for(i = 0; input[i]; i++) {
-    int size = raptor_unicode_utf8_string_put_char(input[i], NULL, length - i);
+  for(i = 0; i < length && input[i]; i++) {
+    int size = raptor_unicode_utf8_string_put_char(input[i], NULL, 0);
     if(size <= 0)
       return NULL;
 
@@ -262,9 +274,9 @@ librdf_latin1_to_utf8_2(const unsigned char *input, size_t length,
   
 
   j = 0;
-  for(i = 0; input[i]; i++) {
+  for(i = 0; i < length && input[i]; i++) {
     int size = raptor_unicode_utf8_string_put_char(input[i], &output[j],
-                                                   length - i);
+                                                   utf8_length - j);
     if(size <= 0) {
       LIBRDF_FREE(byte_string, output);
       return NULL;
@@ -368,6 +380,26 @@ librdf_utf8_print(const unsigned char *input, int length, FILE *stream)
 void librdf_bad_string_print(const unsigned char *input, int length, FILE *stream);
 int main(int argc, char *argv[]);
 
+static const struct length_test {
+  int from_latin1;
+  const char *input;
+  size_t input_length;
+  const char *expected; /* NULL if the conversion must fail */
+} length_tests[] = {
+  { 0, "abc", 3, "abc" },
+  { 0, "abc", 4, "abc" },
+  { 0, "abc", 2, "ab" },
+  { 0, "ab" "\xc3\xa9", 4, "ab" "\xe9" },
+  { 0, "ab" "\xc3", 3, NULL },
+  { 0, "ab" "\xc3", 4, NULL },
+  { 0, "\xe2\x82", 2, NULL },
+  { 0, "\xe2\x82", 3, NULL },
+  { 0, "\xfc", 1, NULL },
+  { 1, "abc", 3, "abc" },
+  { 1, "abc", 2, "ab" },
+  { 1, "ab" "\xe9", 3, "ab" "\xc3\xa9" }
+};
+
 void
 librdf_bad_string_print(const unsigned char *input, int length, FILE *stream)
 {
@@ -454,6 +486,45 @@ main(int argc, char *argv[])
 
   LIBRDF_FREE(char*, latin1_string);
   LIBRDF_FREE(char*, utf8_string);
+
+  /* Input must not be read past the given length.  The buffers are
+   * exactly that size so a memory checker can see it.
+   */
+  for(i = 0; i < (int)(sizeof(length_tests) / sizeof(length_tests[0])); i++) {
+    const struct length_test *t = &length_tests[i];
+    unsigned char *input;
+    unsigned char *result;
+    size_t result_length = 0;
+
+    input = LIBRDF_MALLOC(unsigned char*, t->input_length);
+    if(!input) {
+      failures++;
+      break;
+    }
+    memcpy(input, t->input, t->input_length);
+
+    if(t->from_latin1)
+      result = librdf_latin1_to_utf8_2(input, t->input_length, &result_length);
+    else
+      result = librdf_utf8_to_latin1_2(input, t->input_length, '\0',
+                                       &result_length);
+
+    if(!result != !t->expected ||
+       (result && (result_length != strlen(t->expected) ||
+                   memcmp(result, t->expected, result_length)))) {
+      fprintf(stderr, "%s: length test %d of '", program, i);
+      librdf_bad_string_print((const unsigned char*)t->input,
+                              (int)t->input_length, stderr);
+      fprintf(stderr, "' FAILED - returned '%s' but expected '%s'\n",
+              result ? (const char*)result : "(NULL)",
+              t->expected ? t->expected : "(NULL)");
+      failures++;
+    }
+
+    if(result)
+      LIBRDF_FREE(char*, result);
+    LIBRDF_FREE(char*, input);
+  }
 
 #ifdef LIBRDF_MEMORY_DEBUG 
   librdf_memory_report(stderr);
