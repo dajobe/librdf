@@ -434,9 +434,8 @@ existing store.
 when available. It was added in Redland 0.9.15
 and is alpha quality - not complete or tested significantly (although
 the AKT store itself is used in production).  This store provides a
-basic triple API but no redland contexts.  The underlying RDQL
-support and inference is not yet exposed in Redland but may be in
-future.
+basic triple API but no redland contexts.  The underlying
+inference support is not yet exposed in Redland but may be in future.
 </para>
 
 <para>There are several options required with the tstore storage in
