@@ -437,9 +437,13 @@ main(int argc, char *argv[])
   /**** Test 1 *******/
   startTest(1, " Remove all triples in <%s> context\n", context);
   {
-    rc=librdf_model_context_remove_statements(model, context_node);
-
-    if(rc)
+    /* The context is the model's own graph, so its size should drop to zero. */
+    if(add_triple(world, context_node, model, "http://example.org/s",
+                  "http://example.org/p", "http://example.org/o") ||
+       librdf_model_size(model) < 1)
+      endTest(0, " failed to populate the graph\n");
+    else if(librdf_model_context_remove_statements(model, context_node) ||
+            librdf_model_size(model))
       endTest(0, " failed to remove context triples from the graph\n");
     else
       endTest(1, " removed context triples from the graph\n");

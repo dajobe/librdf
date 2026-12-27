@@ -2275,7 +2275,7 @@ librdf_storage_virtuoso_context_remove_statements(librdf_storage* storage,
   librdf_storage_virtuoso_connection *handle = NULL;
   int rc;
   int ret = 0;
-  char *ctxt_node = NULL;
+  const char *ctxt_node;
   SQLLEN ind = SQL_NTS;
 
 #ifdef VIRTUOSO_STORAGE_DEBUG
@@ -2287,7 +2287,7 @@ librdf_storage_virtuoso_context_remove_statements(librdf_storage* storage,
   if(!handle)
     return 1;
 
-  ctxt_node = librdf_storage_virtuoso_context2string(storage, context_node);
+  ctxt_node = librdf_storage_virtuoso_icontext2string(storage, context_node);
   if(!ctxt_node) {
     ret = 1;
     goto end;
@@ -2316,8 +2316,6 @@ librdf_storage_virtuoso_context_remove_statements(librdf_storage* storage,
 
 end:
   SQLFreeStmt(handle->hstmt, SQL_RESET_PARAMS);
-  if(ctxt_node)
-    LIBRDF_FREE(char*, ctxt_node);
   if(handle) {
     librdf_storage_virtuoso_release_handle(storage, handle);
   }
