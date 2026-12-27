@@ -50,14 +50,23 @@ pre
   results cannot be read.  It used to return no results.
   </li>
   <li>Parsing N-Quads or TriG into a model that supports contexts now adds
-  triples in a graph named with a URI to the context with that name.  They
-  used to be added without a context.
+  triples in a named graph to the context with that name.  They used to be
+  added without a context.  The graph name can be a URI or a blank node, but
+  the sqlite and virtuoso stores can only use a URI.  They give an error for
+  each triple in a graph named with a blank node and do not add it.
   </li>
 </ul>
 
 <h2>Security fixes</h2>
 
 <ul>
+  <li>postgresql store: Fixed a heap buffer overflow when adding a URI or
+  blank node containing several quotes.  An apostrophe is allowed in a URI,
+  so this could happen with valid data.
+  </li>
+  <li>virtuoso store: Fixed a SPARQL injection through literals, URIs, blank
+  nodes and the name of the store when searching or getting the size.
+  </li>
   <li>mysql and postgresql stores: Fixed a stack buffer overflow and an SQL
   injection when searching with the <code>match-substring</code> option.
   </li>
@@ -78,6 +87,10 @@ pre
   <li>Fixed <code>librdf_utf8_to_latin1_2()</code> and
   <code>librdf_latin1_to_utf8_2()</code> reading past the given length of
   the input.
+  </li>
+  <li>Fixed a crash when parsing N-Quads or TriG with a blank node graph name
+  into a model that supports contexts.  This was never in a release, only in
+  versions built from git since March 2014.
   </li>
 </ul>
 
@@ -159,7 +172,10 @@ newer; with older servers the transaction is still lost but the commit now
 returns a failure.
 </p>
 
-<p>virtuoso storage: Fixed memory leaks when searching.
+<p>virtuoso storage: Literals containing quotes, backslashes or newlines can
+now be found.  Searching for a URI with a character that SPARQL does not
+allow, such as a space, still fails but now with a clear error.  Fixed memory
+leaks when searching.
 </p>
 
 <h2>Utility changes</h2>
