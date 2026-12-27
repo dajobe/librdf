@@ -27,8 +27,95 @@ pre
 <p>Not yet released.
 </p>
 
+<h2>Changes that may affect existing programs</h2>
+
+<ul>
+  <li>The <code>file</code> store no longer opens a file that it cannot
+  read without errors.  It used to open with the triples it could read, and
+  the next save replaced the file with only those.  Use the new option
+  <code>recover='yes'</code> to open such a file without being able to
+  change it.
+  </li>
+  <li>Saving a <code>file</code> store now fails, and keeps the existing
+  file, if any triple cannot be written in the format of the file.  That
+  triple used to be lost.
+  </li>
+  <li>Functions that write to a file now return a failure when the output
+  could not be written completely, such as when the disk is full.
+  </li>
+  <li><code>rdfproc</code> now exits with status 1 when a command fails.
+  Many failures used to exit with status 0.
+  </li>
+  <li>Searching a <code>virtuoso</code> store now returns a failure when the
+  results cannot be read.  It used to return no results.
+  </li>
+  <li>Parsing N-Quads or TriG into a model that supports contexts now adds
+  triples in a graph named with a URI to the context with that name.  They
+  used to be added without a context.
+  </li>
+</ul>
+
+<h2>Security fixes</h2>
+
+<ul>
+  <li>mysql and postgresql stores: Fixed a stack buffer overflow and an SQL
+  injection when searching with the <code>match-substring</code> option.
+  </li>
+  <li>mysql and postgresql stores: Fixed an SQL injection through the name
+  of the store when opening an existing one.
+  </li>
+  <li>mysql, postgresql and virtuoso stores: Fixed a use after free when
+  listing contexts.  It could happen in normal use of a store with triples
+  both with and without a context.
+  </li>
+  <li>virtuoso store: Fixed a use after free when removing a triple, and a
+  read past the end of memory when a language or datatype was used more than
+  once.
+  </li>
+  <li>hashes store: Fixed reads past the end of a key when deleting from a
+  memory hash and when iterating over a Berkeley DB hash.
+  </li>
+  <li>Fixed <code>librdf_utf8_to_latin1_2()</code> and
+  <code>librdf_latin1_to_utf8_2()</code> reading past the given length of
+  the input.
+  </li>
+</ul>
+
+<h2>Issues fixed</h2>
+
+<ul>
+  <li><a href="https://github.com/dajobe/librdf/issues/44">#44</a>:
+  Failed writes are reported as success, and the file store can replace a
+  good file with a partial one</li>
+  <li><a href="https://github.com/dajobe/librdf/issues/45">#45</a>:
+  File store overwrites a file it could not fully read, losing the rest</li>
+  <li><a href="https://github.com/dajobe/librdf/issues/46">#46</a>:
+  PostgreSQL store: adding a known URI in a transaction silently loses the
+  whole transaction</li>
+  <li><a href="https://github.com/dajobe/librdf/issues/49">#49</a>:
+  Offer read-only recovery of a damaged RDF file store</li>
+</ul>
+
 <h2>Merged pull requests</h2>
 <ul>
+  <li>#35 from mkruskal-google:
+  Avoid incompatible function pointer casts for callback handlers
+  </li>
+  <li>#17 from caolanm:
+  Fix stack-buffer-overflow on key dereference
+  </li>
+  <li>#16 from atsampson:
+  rdf_parser test: add a test with a different set of triples
+  </li>
+  <li>#15 from colophonium:
+  Fix <code>librdf_new_storage_with_options()</code> when options is NULL
+  </li>
+  <li>#13 from kelvinhammond:
+  Fixed a one letter typo
+  </li>
+  <li>#11 from mistmist:
+  LibreOffice patches for building with clang-cl and Visual Studio 2015
+  </li>
   <li>#10 from hroptatyr:
   Intel C compiler (icc) support
   </li>
@@ -42,11 +129,57 @@ pre
   <li>#6 from stbergmann:
   Missing NUL
   </li>
+  <li>#5 from nevali:
+  When the parser provides quads and contexts are enabled in the model,
+  create contexts for the named graphs
+  </li>
 </ul>
+
+<h2>Storage class changes</h2>
+
+<p>file storage: A save now writes the new file completely and reads it back
+before replacing the existing one.  If anything fails, the existing file and
+its backup are kept and a later sync tries again.  Files with names
+containing characters such as <code>#</code> are now read correctly.  Added
+the <code>recover</code> option described above.
+</p>
+
+<p>hashes storage: Syncing now returns a failure when a hash could not be
+written.
+</p>
+
+<p>mysql storage: Now builds with the MySQL 8 client library and works with
+MySQL 8 servers.  Fixed the <code>merge</code> option, which failed with
+MySQL 5.5 and newer.
+</p>
+
+<p>postgresql storage: Adding a URI, literal or blank node that is already
+stored no longer loses the transaction.  This needs PostgreSQL 9.5 or
+newer; with older servers the transaction is still lost but the commit now
+returns a failure.
+</p>
+
+<p>virtuoso storage: Fixed memory leaks when searching.
+</p>
+
+<h2>Utility changes</h2>
+
+<p><code>rdfproc</code> now exits with status 1 when it cannot parse, query,
+search, add, write, save or commit.  A search that finds nothing is not a
+failure.  The <code>source</code>, <code>target</code> and <code>arc</code>
+commands still exit with status 0 when they return no node, since not finding
+one looks the same as a failure.
+</p>
 
 <h2>Portability fixes</h2>
 
 <p>General autogen.sh improvements across all Redland libraries</p>
+
+<p>autogen.sh now passes arguments containing spaces to configure
+unchanged.</p>
+
+<p>configure now looks for <code>mariadb_config</code> when there is no
+<code>mysql_config</code>.</p>
 
 <p>Removed obsolete autoconf macros from configure.ac.</p>
 
@@ -63,11 +196,45 @@ raptor_www_set_http_accept2() as well as raptor_www_set_http_accept()
 for older.
 </p>
 
-<p>Updated to support rasqal 0.9.33 or later
-rasqal_query_results_formats_check() as well as fix
+<p>Requires Rasqal 0.9.26 or newer.  Updated to support rasqal 0.9.33 or
+later rasqal_query_results_formats_check() as well as fix
 broken query_results_formats_check() calling convention.</p>
 
 <p>Use unsigned int for sizes in hash memory storage internals.</p>
+
+<h2>Build and documentation changes</h2>
+
+<p>Perl is no longer needed to install from a release.  Building a release
+from git now needs Python 3 and Pandoc instead of Perl, Lynx and Tidy, and
+stops with an error when a documentation file cannot be made.
+</p>
+
+<p>The API documentation has its section titles and introductions again when
+built with GTK-Doc 1.26 or newer.
+</p>
+
+<p>Bugs are now reported at
+<a href="https://github.com/dajobe/librdf/issues">GitHub issues</a>.
+Every change is now built and tested with GCC and Clang by GitHub Actions,
+which replaced Travis.
+</p>
+
+<h2>Known problems</h2>
+
+<ul>
+  <li><a href="https://github.com/dajobe/librdf/issues/48">#48</a>:
+  Searching a virtuoso store fails with the ODBC driver from Virtuoso 7.2.8
+  or newer.  The driver from 7.2.7 works.</li>
+  <li><a href="https://github.com/dajobe/librdf/issues/42">#42</a>:
+  Removing all the triples in a context of a virtuoso store removes
+  nothing.</li>
+  <li><a href="https://github.com/dajobe/librdf/issues/37">#37</a>:
+  Listing the contexts of a mysql or postgresql store returns nothing if any
+  triple has no context.</li>
+  <li><code>make check</code> reports that <code>rdf_parser_test</code> fails
+  with Raptor 2.0.16.  This is a bug in Raptor that is fixed in its git
+  version.</li>
+</ul>
 
 
 <h2 id="rel1_0_17"><a name="rel1_0_17">Redland 1.0.17 changes</a></h2>
