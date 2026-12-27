@@ -761,6 +761,14 @@ librdf_storage_sqlite_statement_helper(librdf_storage* storage,
       continue;
     }
     
+    /* The triples table only has a column for a URI context */
+    if(i == TRIPLE_CONTEXT && !librdf_node_is_resource(nodes[i])) {
+      librdf_log(storage->world,
+                 0, LIBRDF_LOG_ERROR, LIBRDF_FROM_STORAGE, NULL,
+                 "SQLite storage can only use a URI as a context");
+      return 1;
+    }
+
     if(librdf_storage_sqlite_node_helper(storage,
                                          nodes[i],
                                          &node_ids[i],

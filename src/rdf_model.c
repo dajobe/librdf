@@ -1957,6 +1957,9 @@ int main(int argc, char *argv[]);
 "</rdf:RDF>"
 
 int test_model_cloning(char const *program, librdf_world *);
+int test_model_graph_names(librdf_world *world, const char *program,
+                           const char *storage_type, const char *storage_name,
+                           const char *storage_options, int blank_ok);
 int test_model(librdf_world *world, const char *program,
     const char *storage_type, const char *storage_name, const char* storage_options);
 
@@ -1976,6 +1979,17 @@ main(int argc, char *argv[])
 
   /* Test model cloning first */
   if(test_model_cloning(program, world)) {
+    status = 1;
+    goto tidy;
+  }
+
+  /* Test graph names when parsing into a model */
+  if(test_model_graph_names(world, program, "memory", NULL,
+                            "contexts='yes'", 1) ||
+     test_model_graph_names(world, program, "hashes", "test-graphs",
+                            "hash-type='memory',contexts='yes'", 1) ||
+     test_model_graph_names(world, program, "sqlite", "test-graphs.db",
+                            "new='yes'", 0)) {
     status = 1;
     goto tidy;
   }
@@ -2402,6 +2416,132 @@ done:
 
   return status;
 }
+
+#define GRAPHS_CONTENT \
+"<http://example.org/s> <http://example.org/p> \"none\" .\n" \
+"<http://example.org/s> <http://example.org/p> \"uri\" <http://example.org/g> .\n" \
+"<http://example.org/s> <http://example.org/p> \"blank\" _:graph1 .\n" \
+"_:graph1 <http://example.org/p> \"about\" _:graph1 .\n"
+
+/* Count statements in a context or, if it is NULL, in contexts that are the
+ * same blank node as the subject of the statement
+ */
+static int
+count_context_statements(librdf_model *model, librdf_node *context)
+{
+  librdf_stream *stream;
+  int count = 0;
+
+  if(context)
+    stream = librdf_model_context_as_stream(model, context);
+  else
+    stream = librdf_model_as_stream(model);
+
+  for(; stream && !librdf_stream_end(stream); librdf_stream_next(stream)) {
+    librdf_statement *statement = librdf_stream_get_object(stream);
+    librdf_node *node = librdf_stream_get_context2(stream);
+
+    if(context || (node && librdf_node_is_blank(node) &&
+                   librdf_node_equals(node, librdf_statement_get_subject(statement))))
+      count++;
+  }
+  if(stream)
+    librdf_free_stream(stream);
+
+  return count;
+}
+
+
+/* Parse quads into a model.  Blank node graph names become contexts if
+ * @blank_ok, otherwise the storage must refuse just those statements.
+ */
+int
+test_model_graph_names(librdf_world *world, const char *program,
+                       const char *storage_type, const char *storage_name,
+                       const char *storage_options, int blank_ok)
+{
+  librdf_storage *storage;
+  librdf_model *model = NULL;
+  librdf_parser *parser = NULL;
+  librdf_uri *uri = NULL;
+  librdf_node *context = NULL;
+  librdf_iterator *iterator;
+  int uri_count;
+  int blank_count;
+  int contexts_count = 0;
+  int size;
+  int status = 1;
+
+  fprintf(stderr, "%s: Testing graph names with %s storage\n", program,
+          storage_type);
+
+  storage = librdf_new_storage(world, storage_type, storage_name,
+                               storage_options);
+  if(!storage) {
+    fprintf(stderr, "%s: WARNING: Failed to create new %s storage\n", program,
+            storage_type);
+    return 0;
+  }
+
+  parser = librdf_new_parser(world, "nquads", NULL, NULL);
+  if(!parser) {
+    fprintf(stderr, "%s: WARNING: Failed to create nquads parser\n", program);
+    status = 0;
+    goto tidy;
+  }
+
+  model = librdf_new_model(world, storage, NULL);
+  uri = librdf_new_uri(world, (const unsigned char*)"http://example.org/");
+  context = librdf_new_node_from_uri_string(world,
+                                            (const unsigned char*)"http://example.org/g");
+  if(!model || !uri || !context) {
+    fprintf(stderr, "%s: Failed to create model, URI or node\n", program);
+    goto tidy;
+  }
+
+  if(librdf_parser_parse_string_into_model(parser,
+                                           (const unsigned char*)GRAPHS_CONTENT,
+                                           uri, model)) {
+    fprintf(stderr, "%s: Failed to parse quads into the model\n", program);
+    goto tidy;
+  }
+
+  size = librdf_model_size(model);
+  uri_count = count_context_statements(model, context);
+  blank_count = count_context_statements(model, NULL);
+
+  iterator = librdf_model_get_contexts(model);
+  for(; iterator && !librdf_iterator_end(iterator); librdf_iterator_next(iterator))
+    contexts_count++;
+  if(iterator)
+    librdf_free_iterator(iterator);
+
+  if(size != (blank_ok ? 4 : 2) || uri_count != 1 ||
+     blank_count != (blank_ok ? 1 : 0) ||
+     contexts_count != (blank_ok ? 2 : 1)) {
+    fprintf(stderr,
+            "%s: %s storage has %d statements, %d in the URI context, %d about their own blank context and %d contexts\n",
+            program, storage_type, size, uri_count, blank_count,
+            contexts_count);
+    goto tidy;
+  }
+
+  status = 0;
+
+  tidy:
+  if(context)
+    librdf_free_node(context);
+  if(uri)
+    librdf_free_uri(uri);
+  if(parser)
+    librdf_free_parser(parser);
+  if(model)
+    librdf_free_model(model);
+  librdf_free_storage(storage);
+
+  return status;
+}
+
 
 int
 test_model_cloning(char const *program, librdf_world *world)

@@ -843,10 +843,16 @@ librdf_storage_virtuoso_icontext2string(librdf_storage *storage,
   librdf_storage_virtuoso_instance* context;
   context = (librdf_storage_virtuoso_instance*)storage->instance;
 
-  if(node)
-    return (const char*)librdf_uri_as_string(librdf_node_get_uri(node));
-  else
+  if(!node)
     return context->model_name;
+
+  if(!librdf_node_is_resource(node)) {
+    librdf_log(storage->world, 0, LIBRDF_LOG_ERROR, LIBRDF_FROM_STORAGE, NULL,
+               "Virtuoso storage can only use a URI as a context");
+    return NULL;
+  }
+
+  return (const char*)librdf_uri_as_string(librdf_node_get_uri(node));
 }
 
 

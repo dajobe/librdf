@@ -277,7 +277,19 @@ librdf_parser_raptor_new_statement_handler(void *context,
        rstatement->graph &&
        (rstatement->graph->type == RAPTOR_TERM_TYPE_URI ||
         rstatement->graph->type == RAPTOR_TERM_TYPE_BLANK)) {
-      node = librdf_new_node_from_uri(world, (librdf_uri*)rstatement->graph->value.uri);
+      if(rstatement->graph->type == RAPTOR_TERM_TYPE_BLANK)
+        node = librdf_new_node_from_blank_identifier(world, rstatement->graph->value.blank.string);
+      else
+        node = librdf_new_node_from_uri(world, (librdf_uri*)rstatement->graph->value.uri);
+
+      if(!node) {
+        librdf_log(world,
+                   0, LIBRDF_LOG_FATAL, LIBRDF_FROM_PARSER, NULL,
+                   "Cannot create graph node");
+        librdf_free_statement(statement);
+        return;
+      }
+
       rc = librdf_model_context_add_statement(scontext->model, node, statement);
       librdf_free_node(node);
     } else {
