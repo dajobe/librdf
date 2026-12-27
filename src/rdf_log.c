@@ -143,12 +143,16 @@ librdf_log_simple(librdf_world* world, int code,
     locator_len = raptor_locator_format(NULL, 0, (raptor_locator*)locator);
     if(locator_len > 0) {
       size_t slocator_len = LIBRDF_GOOD_CAST(size_t, locator_len);
+      /* leading space, formatted locator and \0 */
       char *buffer = LIBRDF_MALLOC(char*, slocator_len + 2);
-      *buffer=' ';
-      raptor_locator_format(buffer + 1, slocator_len, (raptor_locator*)locator);
-      buffer[slocator_len + 1] = '\0';
-      fputs(buffer, stderr);
-      LIBRDF_FREE(char*, buffer);
+      if(buffer) {
+        *buffer=' ';
+        /* the size passed in must include the \0; returns 0 on success */
+        if(!raptor_locator_format(buffer + 1, slocator_len + 1,
+                                  (raptor_locator*)locator))
+          fputs(buffer, stderr);
+        LIBRDF_FREE(char*, buffer);
+      }
     }
   }
   
