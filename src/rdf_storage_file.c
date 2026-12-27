@@ -58,6 +58,10 @@ typedef struct
   /* 'file' factory only */
   size_t name_len;  
   char *name;
+  /* open a file that cannot be fully read ('file' factory only) */
+  int recover;
+  /* set if the graph has only part of the file, so must not replace it */
+  int incomplete;
 
   /* serializing format ('file' factory only) */
   char *format_name;
@@ -145,7 +149,8 @@ librdf_storage_file_parse(librdf_storage* storage, FILE* fh,
  * Read the content of the file, if there is one, into the graph.
  *
  * The file has to be read without any error. Saving the graph replaces the
- * file, so anything that was not read would be lost.
+ * file, so anything that was not read would be lost. With the recover option,
+ * a file with errors gives a graph of what was read that cannot be changed.
  *
  * Return value: non-0 on failure
  */
@@ -170,6 +175,14 @@ librdf_storage_file_read(librdf_storage* storage, const char *format_name)
 
   rc = librdf_storage_file_parse(storage, fh, format_name, context->model);
   fclose(fh);
+
+  if(rc && context->recover) {
+    context->incomplete = 1;
+    librdf_log(storage->world, 0, LIBRDF_LOG_WARN, LIBRDF_FROM_STORAGE, NULL,
+               "File '%s' was not fully read as %s - opened read-only with the %d triples found",
+               context->name, format_name, librdf_model_size(context->model));
+    return 0;
+  }
 
   if(rc)
     librdf_log(storage->world, 0, LIBRDF_LOG_ERROR, LIBRDF_FROM_STORAGE, NULL,
@@ -299,6 +312,8 @@ librdf_storage_file_init(librdf_storage* storage, const char *name,
   }
   
 
+  context->recover = (librdf_hash_get_as_boolean(options, "recover") > 0);
+
   if(is_uri)
     context->uri = librdf_new_uri(storage->world, (const unsigned char*)name);
   else {
@@ -399,11 +414,37 @@ librdf_storage_file_size(librdf_storage* storage)
 }
 
 
+/*
+ * librdf_storage_file_start_change:
+ * @storage: the storage
+ *
+ * Mark the graph as changed, if it can be.
+ *
+ * Return value: non-0 if the graph must not be changed
+ */
+static int
+librdf_storage_file_start_change(librdf_storage* storage)
+{
+  librdf_storage_file_instance* context=(librdf_storage_file_instance*)storage->instance;
+
+  if(context->incomplete) {
+    librdf_log(storage->world, 0, LIBRDF_LOG_ERROR, LIBRDF_FROM_STORAGE, NULL,
+               "Cannot change the graph of file '%s' since the file was not fully read",
+               context->name);
+    return 1;
+  }
+
+  context->changed = 1;
+  return 0;
+}
+
+
 static int
 librdf_storage_file_add_statement(librdf_storage* storage, librdf_statement* statement)
 {
   librdf_storage_file_instance* context=(librdf_storage_file_instance*)storage->instance;
-  context->changed=1;
+  if(librdf_storage_file_start_change(storage))
+    return 1;
   return librdf_model_add_statement(context->model, statement);
 }
 
@@ -413,7 +454,8 @@ librdf_storage_file_add_statements(librdf_storage* storage,
                                    librdf_stream* statement_stream)
 {
   librdf_storage_file_instance* context=(librdf_storage_file_instance*)storage->instance;
-  context->changed=1;
+  if(librdf_storage_file_start_change(storage))
+    return 1;
   return librdf_model_add_statements(context->model, statement_stream);
 }
 
@@ -422,7 +464,8 @@ static int
 librdf_storage_file_remove_statement(librdf_storage* storage, librdf_statement* statement)
 {
   librdf_storage_file_instance* context=(librdf_storage_file_instance*)storage->instance;
-  context->changed=1;
+  if(librdf_storage_file_start_change(storage))
+    return 1;
   return librdf_model_remove_statement(context->model, statement);
 }
 

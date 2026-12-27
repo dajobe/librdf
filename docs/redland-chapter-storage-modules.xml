@@ -170,12 +170,27 @@ as when a URI cannot be written in the format, the save fails and the old
 file is kept.
 This store was added in Redland 0.9.15</para>
 
-<para>There are no options for this store and contexts are not supported.</para>
+<para>Contexts are not supported.  The options are:</para>
+<itemizedlist>
+  <listitem><para><literal>format</literal> - the name of the syntax to read
+  and write.  It must be the name of both a parser and a serializer.  The
+  default is <literal>rdfxml</literal>.</para></listitem>
+  <listitem><para><literal>recover</literal> - set to <literal>yes</literal>
+  to open a file that has errors with the triples that could be read.  A
+  warning is logged and the graph cannot be changed, so that the file is not
+  replaced.  How much can be read depends on the syntax and may be only the
+  triples before the first error.  This has no effect on a file without
+  errors.  Added in Redland 1.0.18.</para></listitem>
+</itemizedlist>
 
-<para>Example:</para>
+<para>Examples:</para>
 <programlisting>
   /* File based store from thing.rdf file */
   storage=librdf_new_storage(world, "file", "thing.rdf", NULL);
+
+  /* Read what is left in a damaged N-Triples file */
+  storage=librdf_new_storage(world, "file", "damaged.nt",
+                             "format='ntriples',recover='yes'");
 </programlisting>
 <para>Summary:</para>
 <itemizedlist>

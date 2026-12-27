@@ -2108,6 +2108,98 @@ test_file_read(librdf_world* world, const char* program)
 }
 
 
+/* Check that the recover option reads a damaged file but never replaces it */
+static int
+test_file_recover(librdf_world* world, const char* program)
+{
+#define RECOVER_LINE1 "<http://example.org/s> <http://example.org/p> \"a\" .\n"
+#define RECOVER_LINE2 "<http://example.org/s> <http://example.org/p> \"b\" .\n"
+  static const struct {
+    const char* options;
+    const char* content;
+    int min_size; /* the parser may be able to read more; -1 must not open */
+    int can_change;
+  } tests[] = {
+    { "format='ntriples',recover='yes'",
+      RECOVER_LINE1 "bad\n" RECOVER_LINE2, 2, 0 },
+    { "format='turtle',recover='yes'",
+      RECOVER_LINE1 "bad .\n" RECOVER_LINE2, 1, 0 },
+    { "recover='yes'", "<oops", 0, 0 },
+    { "format='ntriples',recover='no'", RECOVER_LINE1 "bad\n", -1, 0 },
+    { "format='ntriples',recover='yes'", RECOVER_LINE1 RECOVER_LINE2, 2, 1 }
+  };
+  size_t i;
+  int rc = 0;
+
+  for(i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {
+    librdf_storage* storage;
+    librdf_statement* statement;
+    librdf_stream* stream;
+    char buffer[200];
+    size_t len;
+    int size = -1;
+    int changes = 0;
+    int same;
+    FILE* fh = fopen(SAVE_FILENAME, "w");
+
+    if(!fh)
+      return 1;
+    fputs(tests[i].content, fh);
+    fclose(fh);
+    remove(SAVE_FILENAME "~");
+
+    storage = librdf_new_storage(world, "file", SAVE_FILENAME,
+                                 tests[i].options);
+    if(storage) {
+      size = librdf_storage_size(storage);
+
+      statement = librdf_new_statement_from_nodes(world,
+        librdf_new_node_from_uri_string(world,
+          (const unsigned char*)"http://example.org/s"),
+        librdf_new_node_from_uri_string(world,
+          (const unsigned char*)"http://example.org/p"),
+        librdf_new_node_from_literal(world, (const unsigned char*)"new", NULL, 0));
+      if(!librdf_storage_add_statement(storage, statement))
+        changes++;
+      if(!librdf_storage_remove_statement(storage, statement))
+        changes++;
+      stream = librdf_new_empty_stream(world);
+      if(!librdf_storage_add_statements(storage, stream))
+        changes++;
+      librdf_free_stream(stream);
+      if(!librdf_storage_add_statement(storage, statement))
+        changes++;
+      librdf_free_statement(statement);
+
+      if(librdf_storage_size(storage) != size + (tests[i].can_change ? 1 : 0) ||
+         librdf_storage_sync(storage))
+        changes = -1;
+      librdf_free_storage(storage);
+    }
+
+    fh = fopen(SAVE_FILENAME, "r");
+    len = fh ? fread(buffer, 1, sizeof(buffer) - 1, fh) : 0;
+    buffer[len] = '\0';
+    if(fh)
+      fclose(fh);
+    same = !strcmp(buffer, tests[i].content) &&
+           access(SAVE_FILENAME "~", F_OK) && access(SAVE_FILENAME ".new", F_OK);
+
+    if((tests[i].min_size < 0) != (size < 0) || size < tests[i].min_size ||
+       changes != (tests[i].can_change ? 4 : 0) || same == tests[i].can_change) {
+      fprintf(stderr,
+              "%s: File storage recover test %d gave size %d, %d changes and %s file\n",
+              program, (int)i, size, changes, same ? "the same" : "a new");
+      rc = 1;
+    }
+    remove(SAVE_FILENAME);
+    remove(SAVE_FILENAME "~");
+  }
+
+  return rc;
+}
+
+
 /* Get the number of triples in a file store or <0 if it does not open */
 static int
 test_file_size(librdf_world* world, const char* name, const char* options)
@@ -2468,6 +2560,7 @@ main(int argc, char *argv[])
 
   fprintf(stdout, "%s: Testing opening file storage\n", program);
   ret += test_file_read(world, program);
+  ret += test_file_recover(world, program);
 
   fprintf(stdout, "%s: Testing reading back saved file storage\n", program);
   ret += test_file_readback(world, program);
