@@ -39,7 +39,7 @@ the storage options used.
 <title>Store 'hashes'</title>
 
 <para>This module is always present (cannot be removed) and provides
-indexed storage using Redland <xref linkend="redland-storage"/> to
+indexed storage using Redland <link linkend="redland-storage">Triple stores</link> to
 store various combinations of subject, predicate and object for
 faster access. Context nodes are also stored in a hash when used.
 The hashes may be in-memory (always available) or persistent via
