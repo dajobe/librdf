@@ -660,8 +660,9 @@ with a handle ignores the handle.
   this, the first time that a storage uses a new one in a change or search,
   Redland adds its name to the database and commits it at once.  In a
   transaction, this takes a second connection.  The name stays in the
-  database after a rollback.  Redland does not do this for Virtuoso
-  before 6.1.</para>
+  database after a rollback, and also if the change or search then fails,
+  such as when the user may only read.  Redland does not do this for
+  Virtuoso before 6.1.</para>
   <para>Redland cannot prevent the fault for the text of a Virtuoso query or
   for other clients.  When a storage that may change the database next uses
   the name for the first time, Redland repairs the fault, usually also for
@@ -690,7 +691,10 @@ with a handle ignores the handle.
   <listitem><para>Streams, iterators and query results opened in a
   transaction can stay open while it makes other changes and searches.
   Whether they then return the later changes is not defined.  A driver
-  may close their cursors when the transaction ends.  To execute the same
+  may close their cursors when the transaction ends.  With Virtuoso 6,
+  reading one after that can wait forever if the storage has made changes in
+  another transaction that is still open.  So free them before the
+  transaction ends.  To execute the same
   Virtuoso query again, first free its result and any graph stream made
   from that result.</para></listitem>
 </itemizedlist>

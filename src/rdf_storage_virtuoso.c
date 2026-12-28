@@ -156,7 +156,6 @@ librdf_virtuoso_odbc_errors(const char *where, librdf_world *world,
     if(!strncmp(code, "40", 2) || !strcmp(code, "25S03") ||
        !strcmp(code, "08U01") || !strcmp(code, "08C02") ||
        (!strcmp(code, "23000") && !strncmp(msg, "SR175:", 6)) ||
-       (!strcmp(code, "42000") && !strncmp(msg, "RPERM:", 6)) ||
        ((!strcmp(code, "S1T00") || !strcmp(code, "HYT00")) &&
         (!strncmp(msg, "SR171:", 6) || !strncmp(msg, "SR325:", 6))))
       connection->transaction_aborted = ended = 1;
@@ -2982,8 +2981,9 @@ librdf_storage_virtuoso_commit_literal_type(librdf_storage* storage,
 
   if(!librdf_storage_virtuoso_connection_ended(storage, handle)) {
     librdf_log(storage->world, 0, LIBRDF_LOG_WARN, LIBRDF_FROM_STORAGE, NULL,
-               "Virtuoso could not commit the %s %s before its use, so literals can lose it",
-               is_language ? "language" : "datatype", name);
+               "Virtuoso could not commit the %s %s before its use, so literals can lose it%s",
+               is_language ? "language" : "datatype", name,
+               blocked ? ".  The same can happen to other new ones in the next minute." : "");
     if(blocked) {
       context->register_failed = time(NULL);
       context->register_blocked = 1;
