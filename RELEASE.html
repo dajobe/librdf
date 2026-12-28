@@ -203,7 +203,9 @@ MySQL 5.5 and newer.
 <p>postgresql storage: Adding a URI, literal or blank node that is already
 stored no longer loses the transaction.  This needs PostgreSQL 9.5 or
 newer; with older servers the transaction is still lost but the commit now
-returns a failure.
+returns a failure.  Searching with the <code>match-substring</code> option
+now finds the literals that contain the given text.  It used to fail with an
+SQL syntax error.
 </p>
 
 <p>virtuoso storage: Literals containing quotes, backslashes or newlines can

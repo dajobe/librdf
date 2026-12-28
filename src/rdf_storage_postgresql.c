@@ -1756,6 +1756,10 @@ librdf_storage_postgresql_find_statements_in_context(librdf_storage* storage, li
  *
  * INTERNAL - Create an SQL condition matching literals against a node's value
  *
+ * The condition is true for literals that contain the text.  It uses
+ * position() rather than LIKE so that % and _ in the text have no
+ * special meaning.
+ *
  * Return value: new string or NULL on failure
  **/
 static char*
@@ -1763,8 +1767,8 @@ librdf_storage_postgresql_new_match_condition(librdf_storage* storage,
                                               PGconn *handle,
                                               librdf_node* node)
 {
-  static const char prefix[] = "MATCH(L.Value) AGAINST ('";
-  static const char suffix[] = "')";
+  static const char prefix[] = "position('";
+  static const char suffix[] = "' in L.Value) > 0";
   const char *value;
   size_t value_len;
   char *condition;
