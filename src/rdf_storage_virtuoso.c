@@ -2626,10 +2626,17 @@ librdf_storage_virtuoso_find_statements_in_context_end_of_stream(void* context)
 }
 
 
+/*
+ * librdf_storage_virtuoso_find_statements_in_context_fetch_statement:
+ * @sos: stream context
+ *
+ * INTERNAL - Read the next statement, or set the current one to NULL at the end
+ *
+ * Return value: non-zero on failure
+ **/
 static int
-librdf_storage_virtuoso_find_statements_in_context_next_statement(void* context)
+librdf_storage_virtuoso_find_statements_in_context_fetch_statement(librdf_storage_virtuoso_sos_context* sos)
 {
-  librdf_storage_virtuoso_sos_context* sos = (librdf_storage_virtuoso_sos_context*)context;
   librdf_node *subject = NULL, *predicate = NULL, *object = NULL;
   librdf_node *node;
   SQLUSMALLINT colNum;
@@ -2637,7 +2644,7 @@ librdf_storage_virtuoso_find_statements_in_context_next_statement(void* context)
   int rc;
 
 #ifdef VIRTUOSO_STORAGE_DEBUG
-  printf("librdf_storage_virtuoso_find_statements_in_context_next_statement\n");
+  printf("librdf_storage_virtuoso_find_statements_in_context_fetch_statement\n");
 #endif
 
   rc = SQLNumResultCols(sos->handle->hstmt, &numCols);
@@ -2761,6 +2768,27 @@ librdf_storage_virtuoso_find_statements_in_context_next_statement(void* context)
       }
   }
   return 0;
+}
+
+
+static int
+librdf_storage_virtuoso_find_statements_in_context_next_statement(void* context)
+{
+  librdf_storage_virtuoso_sos_context* sos = (librdf_storage_virtuoso_sos_context*)context;
+  int rc;
+
+  rc = librdf_storage_virtuoso_find_statements_in_context_fetch_statement(sos);
+  if(rc) {
+    /* End here, as a stream with a map ignores the failure and goes on */
+    if(sos->current_statement)
+      librdf_free_statement(sos->current_statement);
+    sos->current_statement = NULL;
+    if(sos->current_context)
+      librdf_free_node(sos->current_context);
+    sos->current_context = NULL;
+  }
+
+  return rc;
 }
 
 
@@ -2940,17 +2968,22 @@ librdf_storage_virtuoso_get_contexts_end_of_iterator(void* context)
 }
 
 
+/*
+ * librdf_storage_virtuoso_get_contexts_fetch_context:
+ * @gccontext: iterator context
+ *
+ * INTERNAL - Read the next context, or set the current one to NULL at the end
+ *
+ * Return value: non-zero on failure
+ **/
 static int
-librdf_storage_virtuoso_get_contexts_next_context(void* context)
+librdf_storage_virtuoso_get_contexts_fetch_context(librdf_storage_virtuoso_get_contexts_context* gccontext)
 {
-  librdf_storage_virtuoso_get_contexts_context* gccontext;
   int rc;
   SQLUSMALLINT colNum;
   short numCols;
   char *data;
   int is_null;
-
-  gccontext = (librdf_storage_virtuoso_get_contexts_context*)context;
 
   rc = SQLNumResultCols(gccontext->handle->hstmt, &numCols);
   if(!SQL_SUCCEEDED(rc)) {
@@ -2989,6 +3022,26 @@ librdf_storage_virtuoso_get_contexts_next_context(void* context)
     return 1;
 
   return 0;
+}
+
+
+static int
+librdf_storage_virtuoso_get_contexts_next_context(void* context)
+{
+  librdf_storage_virtuoso_get_contexts_context* gccontext;
+  int rc;
+
+  gccontext = (librdf_storage_virtuoso_get_contexts_context*)context;
+
+  rc = librdf_storage_virtuoso_get_contexts_fetch_context(gccontext);
+  if(rc) {
+    /* End here, as an iterator with a map ignores the failure and goes on */
+    if(gccontext->current_context)
+      librdf_free_node(gccontext->current_context);
+    gccontext->current_context = NULL;
+  }
+
+  return rc;
 }
 
 
