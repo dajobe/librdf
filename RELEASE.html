@@ -51,9 +51,18 @@ pre
   </li>
   <li>On a <code>virtuoso</code> store,
   <code>librdf_model_context_remove_statements()</code> now removes all
-  triples in the specified context.  It used to remove none.  Rolling
-  back a transaction will not restore the triples (see
-  <a href="#issue53">#53</a> below).
+  triples in the specified context.  It used to remove none.
+  </li>
+  <li>Transactions on a <code>virtuoso</code> store now work.  Each change
+  used to be committed as it was made.  Other connections now see the changes
+  only after the commit, and wait for the end of the transaction to change
+  the same triples.  A program that uses a second store in the same thread
+  while the first has a transaction open can wait forever.  If the server
+  aborts a transaction, such as after a deadlock, the rest of it fails and it
+  has to be rolled back and started again.
+  </li>
+  <li>A <code>vsparql</code> query cannot be executed again until its
+  previous results are freed.  Trying that returns NULL and logs an error.
   </li>
   <li>Parsing N-Quads or TriG into a model that supports contexts now adds
   triples in a named graph to the context with that name.  They used to be
@@ -85,7 +94,8 @@ pre
   </li>
   <li>virtuoso store: Fixed a use after free when removing a triple, and a
   read past the end of memory when a language or datatype was used more than
-  once.
+  once.  Fixed a write past the end of an integer when getting the size, with
+  ODBC drivers that store a longer one than asked for.
   </li>
   <li>hashes store: Fixed reads past the end of a key when deleting from a
   memory hash and when iterating over a Berkeley DB hash.
@@ -119,6 +129,8 @@ pre
   Offer read-only recovery of a damaged RDF file store</li>
   <li><a href="https://github.com/dajobe/librdf/issues/52">#52</a>:
   trees store: making a new model after freeing the first one crashes</li>
+  <li><a href="https://github.com/dajobe/librdf/issues/53">#53</a>:
+  Virtuoso store: rolling back a transaction does not undo its changes</li>
   <li><a href="https://github.com/dajobe/librdf/issues/54">#54</a>:
   Cloning a Berkeley DB store can empty an unrelated store with the
   generated name</li>
@@ -214,6 +226,24 @@ allow, such as a space, still fails but now with a clear error.  Fixed memory
 leaks when searching.
 </p>
 
+<p>virtuoso storage: Rolling back a transaction now undoes its changes,
+including clearing a graph.  Streams, iterators and query results can stay
+open while the same transaction makes other changes and searches.  The first
+time that a store uses a new datatype or language, it adds the name to the
+database and commits that at once, even in a transaction, because Virtuoso
+could otherwise lose it from other literals after a rollback.  The storage
+modules chapter of the API documentation describes how transactions wait for
+each other, and what differs in older versions of Virtuoso.
+</p>
+
+<p>virtuoso storage: Fixed crashes when freeing a <code>vsparql</code> query
+that was never executed and when using a stream of query results after freeing
+the results and the query.  Fixed a leaked connection when executing a query
+twice.  Streams and iterators with a filter now end if the connection to the
+server is lost.  They could loop forever.  More errors from the ODBC driver
+are now logged.
+</p>
+
 <h2>Utility changes</h2>
 
 <p><code>rdfproc</code> now exits with status 1 when it cannot parse, query,
@@ -279,9 +309,6 @@ The documentation no longer lists RDQL as supported.
 <h2>Known problems</h2>
 
 <ul>
-  <li id="issue53"><a href="https://github.com/dajobe/librdf/issues/53">#53</a>:
-  The virtuoso store commits each change immediately.  Rolling back a
-  transaction reports success but does not undo any changes.</li>
   <li><a href="https://github.com/dajobe/librdf/issues/48">#48</a>:
   Searching a virtuoso store fails with the ODBC driver from Virtuoso 7.2.8
   or newer.  The driver from 7.2.7 works.</li>
