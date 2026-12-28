@@ -122,9 +122,11 @@ librdf_virtuoso_odbc_errors(const char *where, librdf_world *world,
   SQLHANDLE h;
   SQLSMALLINT rec;
   SQLRETURN rc;
+  librdf_storage_virtuoso_connection *connection;
 
   h = type == SQL_HANDLE_STMT ? handle->hstmt :
       type == SQL_HANDLE_DBC ? handle->hdbc : handle->henv;
+  connection = LIBRDF_VIRTUOSO_CONNECTION_OF(handle);
   for(rec = 1; ; rec++) {
     const char *msg = (const char*)buf;
     const char *code = (const char*)state;
@@ -150,7 +152,7 @@ librdf_virtuoso_odbc_errors(const char *where, librdf_world *world,
        (!strcmp(code, "42000") && !strncmp(msg, "RPERM:", 6)) ||
        ((!strcmp(code, "S1T00") || !strcmp(code, "HYT00")) &&
         (!strncmp(msg, "SR171:", 6) || !strncmp(msg, "SR325:", 6))))
-      handle->transaction_aborted = 1;
+      connection->transaction_aborted = 1;
 
     /* ODBC 40003 means the connection failed.  Virtuoso also uses it
      * with SR173 for a transaction aborted by an out-of-disk error. */
@@ -159,7 +161,7 @@ librdf_virtuoso_odbc_errors(const char *where, librdf_world *world,
        !strcmp(code, "08007") || !strcmp(code, "08003") || !strcmp(code, "25S01") ||
        !strcmp(code, "HY117") || !strcmp(code, "HYT01") ||
        !strncmp(msg, "CL066:", 6))
-      handle->broken = 1;
+      connection->broken = 1;
 
     librdf_log(world, 0, LIBRDF_LOG_ERROR, facility, NULL,
                "Virtuoso %s failed [%s] %s", where, state, buf);
@@ -987,6 +989,17 @@ librdf_storage_virtuoso_close_connection(librdf_storage* storage,
                                          librdf_storage_virtuoso_connection* connection)
 {
   SQLRETURN rc;
+  librdf_storage_virtuoso_connection* statement;
+
+  /* The users of these find out from the broken flag of the connection */
+  for(statement = connection->statements; statement;
+      statement = statement->next) {
+    if(statement->hstmt)
+      SQLFreeHandle(SQL_HANDLE_STMT, statement->hstmt);
+    statement->hstmt = NULL;
+    statement->hdbc = NULL;
+    statement->henv = NULL;
+  }
 
   if(connection->hstmt) {
     rc = SQLFreeHandle(SQL_HANDLE_STMT, connection->hstmt);
@@ -1021,13 +1034,14 @@ librdf_storage_virtuoso_close_connection(librdf_storage* storage,
   }
 
   if(connection->usage) {
-    /* Its remaining users must not use its statement again */
+    /* Its remaining users must not use their statements again */
     connection->broken = 1;
     return;
   }
   connection->transaction_aborted = 0;
   connection->broken = 0;
   connection->retired = 0;
+  connection->statement_used = 0;
   connection->status = VIRTUOSO_CONNECTION_CLOSED;
 }
 
@@ -1072,6 +1086,75 @@ librdf_storage_virtuoso_finish_connections(librdf_storage* storage)
 
 
 /*
+ * librdf_storage_virtuoso_get_transaction_handle:
+ * @storage: the storage
+ * @connection: the connection of the open transaction
+ *
+ * INTERNAL - get a handle that uses the connection of a transaction
+ *
+ * All the work of a transaction has to use its connection.  The first
+ * user gets the connection itself.  A user that starts while that one is
+ * still open, such as a change made while reading a stream, gets a handle
+ * with its own statement so that neither disturbs the other's cursor.
+ *
+ * Return value: handle or NULL on failure
+ **/
+static librdf_storage_virtuoso_connection *
+librdf_storage_virtuoso_get_transaction_handle(librdf_storage* storage,
+                                               librdf_storage_virtuoso_connection* connection)
+{
+  librdf_storage_virtuoso_connection* handle;
+  int rc;
+
+  if(connection->broken)
+    return NULL;
+
+  if(connection->transaction_aborted) {
+    /* The server has undone the transaction, so a read would not see its
+     * changes and a change could not be committed. */
+    librdf_log(storage->world, 0, LIBRDF_LOG_ERROR, LIBRDF_FROM_STORAGE, NULL,
+               "Virtuoso transaction has to be rolled back");
+    return NULL;
+  }
+
+  if(!connection->statement_used) {
+    connection->statement_used = 1;
+    connection->usage++;
+    return connection;
+  }
+
+  handle = LIBRDF_CALLOC(librdf_storage_virtuoso_connection*, 1,
+                         sizeof(*handle));
+  if(!handle)
+    return NULL;
+
+  rc = SQLAllocHandle(SQL_HANDLE_STMT, connection->hdbc, &handle->hstmt);
+  if(!SQL_SUCCEEDED(rc)) {
+    librdf_virtuoso_odbc_errors("SQLAllocHandle(hstmt)", storage->world,
+                                connection, SQL_HANDLE_DBC, LIBRDF_FROM_STORAGE);
+    LIBRDF_FREE(librdf_storage_virtuoso_connection*, handle);
+    return NULL;
+  }
+
+  handle->status = VIRTUOSO_CONNECTION_BUSY;
+  handle->henv = connection->henv;
+  handle->hdbc = connection->hdbc;
+  handle->h_lang = connection->h_lang;
+  handle->h_type = connection->h_type;
+  handle->v_release_connection = connection->v_release_connection;
+  handle->v_rdf2node = connection->v_rdf2node;
+  handle->v_GetDataCHAR = connection->v_GetDataCHAR;
+  handle->v_GetDataINT = connection->v_GetDataINT;
+  handle->owner = connection;
+  handle->next = connection->statements;
+  connection->statements = handle;
+  connection->usage++;
+
+  return handle;
+}
+
+
+/*
  * librdf_storage_virtuoso_get_handle:
  * @storage: the storage
  *
@@ -1096,21 +1179,9 @@ librdf_storage_virtuoso_get_handle(librdf_storage* storage)
 #ifdef VIRTUOSO_STORAGE_DEBUG
   fprintf(stderr, "librdf_storage_virtuoso_connection \n");
 #endif
-  if(context->transaction_handle) {
-    if(context->transaction_handle->broken)
-      return NULL;
-
-    if(context->transaction_handle->transaction_aborted) {
-      /* The server has undone the transaction, so a read would not see its
-       * changes and a change could not be committed. */
-      librdf_log(storage->world, 0, LIBRDF_LOG_ERROR, LIBRDF_FROM_STORAGE, NULL,
-                 "Virtuoso transaction has to be rolled back");
-      return NULL;
-    }
-
-    context->transaction_handle->usage++;
-    return context->transaction_handle;
-  }
+  if(context->transaction_handle)
+    return librdf_storage_virtuoso_get_transaction_handle(storage,
+                                                          context->transaction_handle);
 
   /* Look for an open connection handle to return */
   for(i = 0; i < context->connections_count; i++) {
@@ -1119,6 +1190,7 @@ librdf_storage_virtuoso_get_handle(librdf_storage* storage)
     if(VIRTUOSO_CONNECTION_OPEN == context->connections[i]->status) {
       context->connections[i]->status = VIRTUOSO_CONNECTION_BUSY;
       context->connections[i]->usage = 1;
+      context->connections[i]->statement_used = 1;
       return context->connections[i];
     }
   }
@@ -1227,6 +1299,7 @@ librdf_storage_virtuoso_get_handle(librdf_storage* storage)
   connection->v_GetDataINT = vGetDataINT;
   connection->status = VIRTUOSO_CONNECTION_BUSY;
   connection->usage = 1;
+  connection->statement_used = 1;
   return connection;
 
 end:
@@ -1237,15 +1310,38 @@ end:
 
 
 /*
+ * librdf_storage_virtuoso_drop_connection_user:
+ * @storage: the storage
+ * @connection: a busy connection of the pool
+ *
+ * INTERNAL - End one use of a connection
+ *
+ * The connection of a transaction can have several users, such as a stream
+ * that is freed after the transaction ends.  It returns to the pool when the
+ * last one has gone.
+ *
+ * Return value: None.
+ **/
+static void
+librdf_storage_virtuoso_drop_connection_user(librdf_storage* storage,
+                                             librdf_storage_virtuoso_connection *connection)
+{
+  if(--connection->usage > 0)
+    return;
+
+  if(connection->broken || connection->retired)
+    librdf_storage_virtuoso_close_connection(storage, connection);
+  else
+    connection->status = VIRTUOSO_CONNECTION_OPEN;
+}
+
+
+/*
  * librdf_storage_virtuoso_release_handle;
  * @storage: the storage
  * @handle: the Viruoso handle to release
  *
  * INTERNAL - Release a connection handle to Virtuoso server back to the pool
- *
- * The connection of a transaction can have several users, such as a stream
- * that is freed after the transaction ends.  It returns to the pool when the
- * last one releases it.
  *
  * Return value: None.
  **/
@@ -1261,17 +1357,31 @@ librdf_storage_virtuoso_release_handle(librdf_storage* storage,
 #ifdef VIRTUOSO_STORAGE_DEBUG
   fprintf(stderr, "librdf_storage_virtuoso_release_handle %p \n", handle);
 #endif
+  if(handle->owner) {
+    /* A statement of a transaction's connection */
+    librdf_storage_virtuoso_connection *connection = handle->owner;
+    librdf_storage_virtuoso_connection **link;
+
+    for(link = &connection->statements; *link; link = &(*link)->next) {
+      if(*link == handle) {
+        *link = handle->next;
+        break;
+      }
+    }
+    if(handle->hstmt)
+      SQLFreeHandle(SQL_HANDLE_STMT, handle->hstmt);
+    LIBRDF_FREE(librdf_storage_virtuoso_connection*, handle);
+
+    librdf_storage_virtuoso_drop_connection_user(storage, connection);
+    return;
+  }
+
   /* Look for busy connection handle to drop */
   for(i = 0; i < context->connections_count; i++) {
     if(VIRTUOSO_CONNECTION_BUSY == context->connections[i]->status &&
        context->connections[i] == handle) {
-      if(--handle->usage > 0)
-        return;
-
-      if(handle->broken || handle->retired)
-        librdf_storage_virtuoso_close_connection(storage, handle);
-      else
-        handle->status = VIRTUOSO_CONNECTION_OPEN;
+      handle->statement_used = 0;
+      librdf_storage_virtuoso_drop_connection_user(storage, handle);
       return;
     }
   }
@@ -2735,7 +2845,7 @@ librdf_storage_virtuoso_find_statements_in_context_fetch_statement(librdf_storag
   printf("librdf_storage_virtuoso_find_statements_in_context_fetch_statement\n");
 #endif
 
-  if(sos->handle->broken)
+  if(LIBRDF_VIRTUOSO_CONNECTION_OF(sos->handle)->broken)
     return 1;
   rc = SQLNumResultCols(sos->handle->hstmt, &numCols);
   if(!SQL_SUCCEEDED(rc)) {
@@ -3078,7 +3188,7 @@ librdf_storage_virtuoso_get_contexts_fetch_context(librdf_storage_virtuoso_get_c
   char *data;
   int is_null;
 
-  if(gccontext->handle->broken)
+  if(LIBRDF_VIRTUOSO_CONNECTION_OF(gccontext->handle)->broken)
     return 1;
   rc = SQLNumResultCols(gccontext->handle->hstmt, &numCols);
   if(!SQL_SUCCEEDED(rc)) {
@@ -3244,6 +3354,8 @@ librdf_storage_virtuoso_transaction_start(librdf_storage* storage)
     return 1;
   }
 
+  /* The transaction is a user of the connection but not of its statement */
+  handle->statement_used = 0;
   handle->transaction_aborted = 0;
   context->transaction_handle = handle;
 
@@ -3340,7 +3452,7 @@ librdf_storage_virtuoso_transaction_end(librdf_storage* storage,
   if(handle->broken && handle->usage > 1)
     librdf_storage_virtuoso_close_connection(storage, handle);
 
-  librdf_storage_virtuoso_release_handle(storage, handle);
+  librdf_storage_virtuoso_drop_connection_user(storage, handle);
 
   return ret;
 }

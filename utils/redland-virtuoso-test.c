@@ -943,6 +943,44 @@ main(int argc, char *argv[])
     librdf_free_statement(statement);
   }
 
+  /***** Test 22 *****/
+  startTest(22, " Add triples while reading a stream in a transaction \n");
+  {
+    static const char* const predicates[3]={"stream1", "stream2", "stream3"};
+    int before;
+    int during;
+    int after;
+    int added=0;
+
+    before=librdf_model_size(model);
+
+    rc=librdf_model_transaction_start(model);
+    stream=rc ? NULL : librdf_model_context_as_stream(model, context_node);
+    if(!stream)
+      rc=1;
+    while(!rc && added < 3 && !librdf_stream_end(stream)) {
+      rc=add_triple(world, context_node, model, "aa", predicates[added], "cc");
+      added++;
+      librdf_stream_next(stream);
+    }
+    if(stream)
+      librdf_free_stream(stream);
+    during=librdf_model_size(model);
+    rc |= librdf_model_transaction_rollback(model);
+    after=librdf_model_size(model);
+
+    if(rc)
+      endTest(0, " a transaction operation failed\n");
+    else if(added != 3 || during != before + added)
+      endTest(0, " expected %d triples in the transaction, found %d\n",
+              before + 3, during);
+    else if(after != before)
+      endTest(0, " rollback left %d triples, expected the original %d\n",
+              after, before);
+    else
+      endTest(1, " the stream and the changes shared the transaction\n");
+  }
+
 
 cleanup:
   getTotal();

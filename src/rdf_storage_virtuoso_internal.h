@@ -50,6 +50,18 @@ struct librdf_storage_virtuoso_connection_s {
   int broken;
   /* Non-0 if its users can go on, but it must be closed after the last one */
   int retired;
+  /* Non-0 while a user of the connection has its statement, hstmt */
+  int statement_used;
+
+  /* A transaction has one connection for all its users.  One of them at a
+   * time uses the connection as its handle.  Each other gets a handle that
+   * has a statement of its own: these are the statements of a connection,
+   * and such a handle has the connection as its owner.  The usage and the
+   * flags after it are only kept in the connection.
+   */
+  librdf_storage_virtuoso_connection *owner;
+  librdf_storage_virtuoso_connection *statements;
+  librdf_storage_virtuoso_connection *next;
 
   librdf_hash *h_lang;
   librdf_hash *h_type;
@@ -59,6 +71,11 @@ struct librdf_storage_virtuoso_connection_s {
   char* (*v_GetDataCHAR)(librdf_world *world, librdf_storage_virtuoso_connection *handle, int col, int *is_null);
   int (*v_GetDataINT)(librdf_world *world, librdf_storage_virtuoso_connection *handle, int col, int *is_null, int *val);
 };
+
+
+/* The connection that has the usage and error flags of a handle */
+#define LIBRDF_VIRTUOSO_CONNECTION_OF(handle) \
+  ((handle)->owner ? (handle)->owner : (handle))
 
 
 void librdf_virtuoso_odbc_errors(const char *where, librdf_world *world,

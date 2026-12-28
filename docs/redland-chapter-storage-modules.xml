@@ -636,12 +636,12 @@ with a handle ignores the handle.
   can fail with a deadlock error while other transactions remove
   triples from any graph.  If the server aborts the transaction, roll
   it back before retrying.</para></listitem>
-  <listitem><para>Operations in a transaction share its statement handle,
-  so free streams, iterators and query results before making another
-  change or search in the same transaction.  A driver may close their
-  cursors when the transaction ends.  To execute the same Virtuoso query
-  again, first free its result and any graph stream made from that
-  result.</para></listitem>
+  <listitem><para>Streams, iterators and query results opened in a
+  transaction can stay open while it makes other changes and searches.
+  Whether they then return the later changes is not defined.  A driver
+  may close their cursors when the transaction ends.  To execute the same
+  Virtuoso query again, first free its result and any graph stream made
+  from that result.</para></listitem>
 </itemizedlist>
 
 <para>Examples:</para>
