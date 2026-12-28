@@ -596,6 +596,54 @@ parameterised with the above options.</para>
 <para>This store always provides contexts; the boolean storage option
 <literal>contexts</literal> is not checked.</para>
 
+<para>This store supports transactions.  At read-committed isolation or
+higher, another connection sees the changes only after commit.  Closing
+the model or releasing the last reference to the storage requests rollback
+of an open transaction.  Streams, iterators and query results can
+hold a reference to the storage.  A storage has one transaction at a time:
+starting another fails and leaves the first open.  Starting a transaction
+with a handle ignores the handle.
+</para>
+
+<itemizedlist>
+  <listitem><para>A transaction locks what it changes until it ends.
+  Another connection that changes the same triples waits for it, and so
+  does one that adds a URI that the open transaction was the first to
+  store in the database, even in a different graph.  Two that each add a
+  URI with a new beginning, such as a new host name, can also wait for each
+  other, and other new terms may behave the same way.  Redland sets no time
+  limit on the wait.  Each storage has its own connections, so using a
+  second storage in the same thread while the first has a transaction open
+  can wait forever.</para>
+  <para>Adding a triple that is already there, or removing one that is
+  not, changes nothing and so locks nothing.  Another connection can then
+  remove or add that triple before the transaction ends, and the commit
+  still succeeds.</para></listitem>
+  <listitem><para>If the server reports a transaction abort, for example
+  after a deadlock or because the transaction is too large, that
+  operation fails and so does every later change or search in the
+  transaction.  A function that returns an iterator of nodes, or only
+  whether something is there, then finds nothing.  Roll the transaction
+  back and start it again.  A commit fails, and also ends the transaction
+  with a rollback.  If the connection fails during commit, the outcome can
+  be unknown.</para></listitem>
+  <listitem><para>If a Virtuoso 7 server stops without shutting down, a
+  triple that one transaction both added and removed can be back in the
+  store when the server starts again, even though that transaction was
+  committed.  This is a fault in how the server recovers from its log and
+  it affects every client.</para></listitem>
+  <listitem><para>With some versions of Virtuoso, listing the contexts
+  can fail with a deadlock error while other transactions remove
+  triples from any graph.  If the server aborts the transaction, roll
+  it back before retrying.</para></listitem>
+  <listitem><para>Operations in a transaction share its statement handle,
+  so free streams, iterators and query results before making another
+  change or search in the same transaction.  A driver may close their
+  cursors when the transaction ends.  To execute the same Virtuoso query
+  again, first free its result and any graph stream made from that
+  result.</para></listitem>
+</itemizedlist>
+
 <para>Examples:</para>
 <programlisting>
   /* A new Virtuoso store */

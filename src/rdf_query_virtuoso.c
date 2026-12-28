@@ -469,6 +469,10 @@ librdf_query_virtuoso_results_next(librdf_query_results *query_results)
   if(context->failed || context->eof)
     return 1;
 
+  if(context->vc->broken) {
+    context->failed = 1;
+    return 2;
+  }
   for(col = 0; col < numCols; col++)
     if(context->colValues[col]) {
       librdf_free_node(context->colValues[col]);
@@ -886,7 +890,7 @@ librdf_query_virtuoso_results_get_boolean(librdf_query_results* query_results)
 #ifdef VIRTUOSO_STORAGE_DEBUG
   fprintf(stderr, "librdf_query_virtuoso_results_get_boolean \n");
 #endif
-  if(context->failed || context->numCols <= 0)
+  if(context->failed || context->numCols <= 0 || context->vc->broken)
     return -1;
 
   rc = SQLFetch(context->vc->hstmt);
@@ -1039,6 +1043,8 @@ librdf_query_virtuoso_query_results_next_statement(void* context)
 #ifdef VIRTUOSO_STORAGE_DEBUG
   fprintf(stderr, "librdf_query_virtuoso_query_results_next_statement \n");
 #endif
+  if(qcontext->vc->broken)
+    scontext->finished = 1;
   if(scontext->finished)
     return 1;
 

@@ -40,6 +40,17 @@ struct librdf_storage_virtuoso_connection_s {
    HSTMT hstmt;
    short numCols;
 
+  /* Number of users of a busy connection.  A transaction is one, and so is
+   * each operation, stream, iterator or query using the connection in it.
+   */
+  int usage;
+  /* Non-0 if a commit can no longer save the entire transaction */
+  int transaction_aborted;
+  /* Non-0 if the connection must be closed rather than used again */
+  int broken;
+  /* Non-0 if its users can go on, but it must be closed after the last one */
+  int retired;
+
   librdf_hash *h_lang;
   librdf_hash *h_type;
 
@@ -131,6 +142,7 @@ typedef struct {
   librdf_statement *current_statement;
   librdf_statement *query_statement;
   librdf_storage_virtuoso_connection *handle;
+  int cursor_open;
 
   librdf_node *query_context;
   librdf_node *current_context;
@@ -142,6 +154,7 @@ typedef struct {
   librdf_storage *storage;
   librdf_node *current_context;
   librdf_storage_virtuoso_connection *handle;
+  int cursor_open;
 
 } librdf_storage_virtuoso_get_contexts_context;
 

@@ -361,7 +361,6 @@ main(int argc, char *argv[])
   librdf_hash *options;
   int count;
   int rc;
-  int transactions=0;
   const char* storage_name;
   const char* storage_options;
   const char* context;
@@ -402,7 +401,6 @@ main(int argc, char *argv[])
   librdf_hash_open(options, NULL, 0, 1, 1, NULL);
 
   librdf_hash_put_strings(options, "contexts", "yes");
-  transactions=1;
 
   librdf_hash_from_string(options, storage_options);
 
@@ -419,8 +417,11 @@ main(int argc, char *argv[])
     return(1);
   }
 
-  if(transactions)
-    librdf_model_transaction_start(model);
+  if(librdf_model_transaction_start(model)) {
+    fprintf(stderr, ": Failed to start a transaction\n");
+    FAILED++;
+    goto cleanup;
+  }
 
   /* Do this or gcc moans */
   stream=NULL;
@@ -894,13 +895,60 @@ main(int argc, char *argv[])
     librdf_free_query(query);
   }
 
+  /***** Test 21 *****/
+  startTest(21, " Commit, then add and remove triples and roll back \n");
+  {
+    int before;
+    int during;
+    int after;
+
+    if(librdf_model_transaction_commit(model)) {
+      endTest(0, " failed to commit the initial graph\n");
+      goto cleanup;
+    }
+    before=librdf_model_size(model);
+
+    if(librdf_model_transaction_start(model)) {
+      endTest(0, " failed to start the rollback test\n");
+      goto cleanup;
+    }
+    rc=add_triple(world, context_node, model, "aa", "rollback1", "cc");
+    rc |= add_triple(world, context_node, model, "aa", "rollback2", "cc");
+
+    subject=librdf_new_node_from_uri_string(world, (const unsigned char*)"aa");
+    predicate=librdf_new_node_from_uri_string(world, (const unsigned char*)"bb");
+    object=librdf_new_node_from_uri_string(world, (const unsigned char*)"cc");
+    statement=librdf_new_statement(world);
+    librdf_statement_set_subject(statement, subject);
+    librdf_statement_set_predicate(statement, predicate);
+    librdf_statement_set_object(statement, object);
+
+    rc |= librdf_model_context_remove_statement(model, context_node, statement);
+    during=librdf_model_size(model);
+    rc |= librdf_model_transaction_rollback(model);
+    after=librdf_model_size(model);
+
+    if(rc)
+      endTest(0, " a transaction operation failed\n");
+    else if(before < 1 || during != before + 1)
+      endTest(0, " expected %d triples in the transaction, found %d\n",
+              before + 1, during);
+    else if(after != before ||
+            !librdf_model_contains_statement(model, statement))
+      endTest(0, " rollback left %d triples, expected the original %d\n",
+              after, before);
+    else
+      endTest(1, " rollback restored the graph\n");
+
+    librdf_free_statement(statement);
+  }
+
+
+cleanup:
   getTotal();
 
-
-  if(transactions)
-    librdf_model_transaction_commit(model);
-
-  librdf_free_node(context_node);
+  if(context_node)
+    librdf_free_node(context_node);
   librdf_free_hash(options);
   librdf_free_model(model);
   librdf_free_storage(storage);
@@ -911,6 +959,5 @@ main(int argc, char *argv[])
   librdf_memory_report(stderr);
 #endif
 	
-  /* keep gcc -Wall happy */
-  return(0);
+  return FAILED != 0;
 }
