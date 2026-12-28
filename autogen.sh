@@ -226,9 +226,8 @@ update_prog_version() {
     return
   fi
 
-  if test -z "$prog_vers"; then
-    prog_vers=0
-  fi
+  # Only a version newer than any found in earlier directories is used
+  eval "prog_vers=\${${prog}_vers:-0}"
 
   nameglob="${prog}*"
   if [ -x /usr/bin/uname ]; then
@@ -266,7 +265,8 @@ check_prog_version() {
   eval "min=\$${prog}_min_vers"
 
   eval "prog_name=\$${prog}_name"
-  eval "prog_vers=\$${prog}_vers"
+  # The version is unset if the program was not found
+  eval "prog_vers=\${${prog}_vers:-0}"
   eval "prog_dir=\$${prog}_dir"
 
   echo "$program: $prog program '$prog_name' V $prog_vers (min $min) in $prog_dir" 1>&2
@@ -329,16 +329,8 @@ fi
 # Initialise and/or update GIT submodules
 if test -f "$GITMODULES" ; then
   echo " "
-  modules=$(sed -n -e 's/^.*path = \(.*\)/\1/p' "$GITMODULES")
-  for module in $modules; do
-      count=$(find . -name "$module" -print | wc -l)
-      if test "$count" -eq 0; then
-	  echo "$program: Initializing git submodule in $module"
-	  $DRYRUN git submodule init "$module"
-      fi
-  done
-  echo "$program: Updating git submodules: $modules"
-  $DRYRUN git submodule update
+  echo "$program: Initializing and updating git submodules"
+  $DRYRUN git submodule update --init || exit 1
 fi
 
 here="$PWD"
