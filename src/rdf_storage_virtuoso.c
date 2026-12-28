@@ -38,6 +38,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <limits.h>
 #ifdef HAVE_STDLIB_H
 #include <stdlib.h>
 #endif
@@ -229,10 +230,15 @@ vGetDataINT(librdf_world *world, librdf_storage_virtuoso_connection *handle,
 {
   int rc;
   SQLLEN len;
+  /* Older Virtuoso drivers write a C long even for a four-byte target. */
+  union {
+    SQLINTEGER integer;
+    long native_long;
+  } data;
 
   *is_null = 0;
 
-  rc = SQLGetData(handle->hstmt, col, SQL_C_LONG, val, 0, &len);
+  rc = SQLGetData(handle->hstmt, col, SQL_C_LONG, &data, sizeof(data.integer), &len);
   if(!SQL_SUCCEEDED(rc)) {
     rdf_virtuoso_ODBC_Errors("SQLGetData()", world, handle);
     return -1;
@@ -243,6 +249,13 @@ vGetDataINT(librdf_world *world, librdf_storage_virtuoso_connection *handle,
     return 0;
   }
 
+  if(len == sizeof(data.integer))
+    *val = (int)data.integer;
+  else if(len == sizeof(data.native_long) &&
+          data.native_long >= INT_MIN && data.native_long <= INT_MAX)
+    *val = (int)data.native_long;
+  else
+    return -1;
   return 0;
 }
 
