@@ -38,6 +38,9 @@
 #ifdef HAVE_STDLIB_H
 #include <stdlib.h>
 #endif
+#ifdef HAVE_UNISTD_H
+#include <unistd.h>
+#endif
 
 
 #include <redland.h>
@@ -469,6 +472,49 @@ librdf_storage_hashes_terminate(librdf_storage* storage)
 }
 
 
+/* Check if a persistent store called @name has any of its files, which
+ * are named as librdf_storage_hashes_register() and the BDB hash name them.
+ *
+ * Return value: non-0 if a file exists, or on failure
+ */
+static int
+librdf_storage_hashes_files_exist(const char *db_dir, const char *name)
+{
+  int i;
+
+  for(i = 0; librdf_storage_hashes_descriptions[i].name; i++) {
+    const char *hash_name = librdf_storage_hashes_descriptions[i].name;
+    size_t len;
+    char *file;
+    int found;
+
+    /* "%s/%s-%s.db\0" */
+    len = strlen(name) + 1 + strlen(hash_name) + 3 + 1;
+    if(db_dir)
+      len += strlen(db_dir) + 1;
+
+    file = LIBRDF_MALLOC(char*, len);
+    if(!file)
+      return 1;
+
+    if(db_dir)
+      sprintf(file, "%s/%s-%s.db", db_dir, name, hash_name);
+    else
+      sprintf(file, "%s-%s.db", name, hash_name);
+
+    found = !access(file, F_OK);
+    LIBRDF_FREE(char*, file);
+    if(found)
+      return 1;
+  }
+
+  return 0;
+}
+
+
+/* How many names to try for a cloned persistent store */
+#define LIBRDF_STORAGE_HASHES_CLONE_NAME_TRIES 1000
+
 static int
 librdf_storage_hashes_clone(librdf_storage* new_storage, librdf_storage* old_storage)
 {
@@ -483,7 +529,28 @@ librdf_storage_hashes_clone(librdf_storage* new_storage, librdf_storage* old_sto
 
   /* Bump up old context name if any */
   if(old_context->name) {
+    int is_persistent = (old_context->hash_type &&
+                         strcmp(old_context->hash_type, "memory"));
+    int tries;
+
     new_name = librdf_heuristic_gen_name(old_context->name);
+
+    /* Never use the name of a store that already exists: the caller did
+     * not choose this name, and opening the clone would change that store
+     * or, with new='yes', empty it.
+     */
+    for(tries = 0;
+        new_name && is_persistent &&
+        librdf_storage_hashes_files_exist(old_context->db_dir, new_name);
+        tries++) {
+      char *next_name = NULL;
+
+      if(tries < LIBRDF_STORAGE_HASHES_CLONE_NAME_TRIES)
+        next_name = librdf_heuristic_gen_name(new_name);
+      LIBRDF_FREE(char*, new_name);
+      new_name = next_name;
+    }
+
     if(!new_name)
       goto failed;
   }

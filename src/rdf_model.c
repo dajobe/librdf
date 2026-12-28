@@ -1967,6 +1967,9 @@ int main(int argc, char *argv[]);
 "</rdf:RDF>"
 
 int test_model_cloning(char const *program, librdf_world *);
+#ifdef HAVE_BDB_HASH
+int test_storage_clone_name(librdf_world *world, const char *program);
+#endif
 int test_model_graph_names(librdf_world *world, const char *program,
                            const char *storage_type, const char *storage_name,
                            const char *storage_options, int blank_ok);
@@ -1998,6 +2001,13 @@ main(int argc, char *argv[])
     status = 1;
     goto tidy;
   }
+
+#ifdef HAVE_BDB_HASH
+  if(test_storage_clone_name(world, program)) {
+    status = 1;
+    goto tidy;
+  }
+#endif
 
   /* Test graph names when parsing into a model */
   if(test_model_graph_names(world, program, "memory", NULL,
@@ -2793,6 +2803,119 @@ test_model_sharing(librdf_world *world, const char *program,
 }
 
 
+#ifdef HAVE_BDB_HASH
+/* Remove the files of a BDB hashes storage in the current directory */
+static void
+remove_bdb_store(const char *name)
+{
+  static const char* const hash_names[] = {
+    "sp2o", "po2s", "so2p", "p2so", "contexts", NULL
+  };
+  char file[80];
+  int i;
+
+  for(i = 0; hash_names[i]; i++) {
+    sprintf(file, "%.40s-%s.db", name, hash_names[i]);
+    remove(file);
+  }
+}
+
+
+/* Create or open a BDB hashes storage and count its statements, after
+ * adding one if it is new.  Returns < 0 on failure.
+ */
+static int
+use_bdb_store(librdf_world *world, const char *name, int is_new)
+{
+  librdf_storage *storage;
+  librdf_model *model;
+  int count = -1;
+
+  storage = librdf_new_storage(world, "hashes", name,
+                               is_new ? "hash-type='bdb',dir='.',new='yes'" :
+                                        "hash-type='bdb',dir='.'");
+  if(!storage)
+    return -1;
+
+  model = librdf_new_model(world, storage, NULL);
+  if(model) {
+    if(!is_new || !add_numbered_statement(world, model, 1))
+      count = count_statements(model);
+    librdf_free_model(model);
+  }
+  librdf_free_storage(storage);
+
+  return count;
+}
+
+
+/* Cloning a storage must not use, or empty, a store that already has the
+ * name that is generated for the clone.
+ */
+int
+test_storage_clone_name(librdf_world *world, const char *program)
+{
+  librdf_storage *storage = NULL;
+  librdf_storage *clone = NULL;
+  librdf_model *model = NULL;
+  int clone_count = -1;
+  int count;
+  int status = 1;
+
+  fprintf(stderr, "%s: Testing the name of a cloned storage\n", program);
+
+  remove_bdb_store("test-clone2");
+
+  /* This is the name that cloning test-clone generates first */
+  if(use_bdb_store(world, "test-clone1", 1) != 1) {
+    fprintf(stderr, "%s: Failed to create the existing storage\n", program);
+    return 1;
+  }
+
+  storage = librdf_new_storage(world, "hashes", "test-clone",
+                               "hash-type='bdb',dir='.',new='yes'");
+  if(storage)
+    clone = librdf_new_storage_from_storage(storage);
+  if(clone)
+    model = librdf_new_model(world, clone, NULL);
+  if(!model) {
+    fprintf(stderr, "%s: Failed to clone a storage and use it\n", program);
+    goto tidy;
+  }
+
+  clone_count = count_statements(model);
+  librdf_free_model(model);
+  model = NULL;
+  librdf_free_storage(clone);
+  clone = NULL;
+
+  count = use_bdb_store(world, "test-clone1", 0);
+  if(count != 1 || clone_count != 0) {
+    fprintf(stderr,
+            "%s: existing storage has %d statements and the clone had %d, expected 1 and 0\n",
+            program, count, clone_count);
+    goto tidy;
+  }
+
+  status = 0;
+
+  tidy:
+  if(model)
+    librdf_free_model(model);
+  if(clone)
+    librdf_free_storage(clone);
+  if(storage)
+    librdf_free_storage(storage);
+
+  remove_bdb_store("test-clone");
+  remove_bdb_store("test-clone1");
+  remove_bdb_store("test-clone2");
+
+  return status;
+}
+#endif
+
+
 int
 test_model_cloning(char const *program, librdf_world *world)
 {
@@ -2820,6 +2943,9 @@ test_model_cloning(char const *program, librdf_world *world)
     storage_name="test";
 #ifdef HAVE_BDB_HASH
     storage_options = "hash-type='bdb',dir='.',write='yes',new='yes',contexts='yes'";
+    /* the clones get new names, so remove those of an earlier run */
+    remove_bdb_store("test1");
+    remove_bdb_store("test2");
 #else
     storage_options = "hash-type='memory',write='yes',new='yes',contexts='yes'";
 #endif
