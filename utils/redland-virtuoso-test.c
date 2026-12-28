@@ -535,7 +535,9 @@ main(int argc, char *argv[])
       int ok=1;
       count=0;
       while(!librdf_iterator_end(iterator)) {
-        context_node=(librdf_node*)librdf_iterator_get_context(iterator);
+        librdf_node* arc_context;
+
+        arc_context=(librdf_node*)librdf_iterator_get_context(iterator);
         node=(librdf_node*)librdf_iterator_get_object(iterator); /*returns SHARED pointer */
         if(!node) {
           ok=0;
@@ -545,9 +547,9 @@ main(int argc, char *argv[])
 
         fputs("Matched arc: ", stdout);
         librdf_node_print(node, stdout);
-        if(context_node) {
+        if(arc_context) {
           fputs(" with context ", stdout);
-          librdf_node_print(context_node, stdout);
+          librdf_node_print(arc_context, stdout);
         }
         fputc('\n', stdout);
 
@@ -572,7 +574,9 @@ main(int argc, char *argv[])
       int ok=1;
       count=0;
       while(!librdf_iterator_end(iterator)) {
-        context_node=(librdf_node*)librdf_iterator_get_context(iterator);
+        librdf_node* arc_context;
+
+        arc_context=(librdf_node*)librdf_iterator_get_context(iterator);
         node=(librdf_node*)librdf_iterator_get_object(iterator);
         if(!node) {
           ok=0;
@@ -582,9 +586,9 @@ main(int argc, char *argv[])
 
         fputs("Matched arc: ", stdout);
         librdf_node_print(node, stdout);
-        if(context_node) {
+        if(arc_context) {
           fputs(" with context ", stdout);
-          librdf_node_print(context_node, stdout);
+          librdf_node_print(arc_context, stdout);
         }
         fputc('\n', stdout);
 
@@ -643,7 +647,7 @@ main(int argc, char *argv[])
 
           fputs("Matched triple: ", stdout);
           librdf_statement_print(stmt, stdout);
-          if(context) {
+          if(ctxt_node) {
               fputs(" with context ", stdout);
               librdf_node_print(ctxt_node, stdout);
           }
@@ -896,7 +900,6 @@ main(int argc, char *argv[])
   if(transactions)
     librdf_model_transaction_commit(model);
 
-  librdf_free_node(context_node);
   librdf_free_node(context_node);
   librdf_free_hash(options);
   librdf_free_model(model);
