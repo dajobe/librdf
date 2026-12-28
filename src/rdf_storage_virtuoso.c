@@ -1007,7 +1007,7 @@ librdf_storage_virtuoso_finish_connections(librdf_storage* storage)
  *
  * Return value: Non-zero on succes.
  **/
-static librdf_storage_virtuoso_connection *
+librdf_storage_virtuoso_connection *
 librdf_storage_virtuoso_get_handle(librdf_storage* storage)
 {
   librdf_storage_virtuoso_instance* context;
@@ -3236,32 +3236,12 @@ static librdf_query_results*
 librdf_storage_virtuoso_query_execute(librdf_storage* storage,
                                       librdf_query *query)
 {
-  librdf_query_virtuoso_context *qcontext;
-  librdf_query_results* results = NULL;
+  librdf_query_results* results;
 
-  /* This storage only accepts query languages that it executes
-   * ('vsparql') so we know the query context is a pointer to a
-   * #librdf_query_virtuoso_context object as initialised by
-   * librdf_query_virtuoso_init()
-   */
-  qcontext = (librdf_query_virtuoso_context*)query->context;
-
-  qcontext->storage = storage;
-  librdf_storage_add_reference(storage);
-
-  /* get a server connection (type #librdf_storage_virtuoso_connection) */
-  qcontext->vc = librdf_storage_virtuoso_get_handle(storage);
-
-  if(query->factory->execute) {
-    /* calls librdf_query_virtuoso_execute() with NULL model
-     * having tied the query to this storage.
-     */
-    if((results = query->factory->execute(query, NULL)))
-      librdf_query_add_query_result(query, results);
-  }
-
+  results = librdf_query_virtuoso_execute_on_storage(query, storage);
+  if(results)
+    librdf_query_add_query_result(query, results);
   return results;
-
 }
 
 

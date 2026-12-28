@@ -100,7 +100,7 @@ rdf_virtuoso_ODBC_Errors(const char *where, librdf_world *world,
 
 
 static void
-virtuoso_free_result(librdf_query* query)
+virtuoso_free_result(librdf_query* query, int close_cursor)
 {
   librdf_query_virtuoso_context *context;
 
@@ -111,6 +111,11 @@ virtuoso_free_result(librdf_query* query)
 #ifdef VIRTUOSO_STORAGE_DEBUG
   fprintf(stderr, "virtuoso_free_result \n");
 #endif
+  if(--context->result_users)
+    return;
+
+  if(close_cursor && context->vc->hstmt)
+    SQLFreeStmt(context->vc->hstmt, SQL_CLOSE);
   if(context->colNames) {
     for(i = 0; i < context->numCols; i++) {
       if(context->colNames[i])
@@ -129,6 +134,10 @@ virtuoso_free_result(librdf_query* query)
     LIBRDF_FREE(librdf_node*, context->colValues);
   }
   context->colValues = NULL;
+  context->vc->v_release_connection(context->storage, context->vc);
+  context->vc = NULL;
+  librdf_storage_remove_reference(context->storage);
+  context->storage = NULL;
 }
 
 
@@ -203,29 +212,32 @@ librdf_query_virtuoso_terminate(librdf_query* query)
 #ifdef VIRTUOSO_STORAGE_DEBUG
   fprintf(stderr, "librdf_query_virtuoso_terminate \n");
 #endif
-  virtuoso_free_result(query);
-  SQLCloseCursor(context->vc->hstmt);
-
   if(context->query_string)
     LIBRDF_FREE(char*, context->query_string);
 
   if(context->uri)
     librdf_free_uri(context->uri);
-
-  if(context->vc)
-    context->vc->v_release_connection(context->storage, context->vc);
-
-  if(context->storage)
-    librdf_storage_remove_reference(context->storage);
 }
 
 
 static librdf_query_results*
 librdf_query_virtuoso_execute(librdf_query* query, librdf_model* model)
 {
+  librdf_storage *storage = librdf_model_get_storage(model);
+  if(!storage || strcmp(storage->factory->name, "virtuoso"))
+    return NULL;
+  return librdf_query_virtuoso_execute_on_storage(query, storage);
+}
+
+
+librdf_query_results*
+librdf_query_virtuoso_execute_on_storage(librdf_query* query,
+                                         librdf_storage* storage)
+{
   librdf_query_virtuoso_context *context;
   librdf_query_results* results = NULL;
   int rc = 0;
+  int executed = 0;
   SQLUSMALLINT icol;
   char pref[]="sparql define output:format '_JAVA_' ";
   char *cmd = NULL;
@@ -237,15 +249,25 @@ librdf_query_virtuoso_execute(librdf_query* query, librdf_model* model)
 #ifdef VIRTUOSO_STORAGE_DEBUG
   fprintf(stderr, "librdf_query_virtuoso_execute \n");
 #endif
-  context->model=model;
+  if(query->factory->execute != librdf_query_virtuoso_execute)
+    return NULL;
+  if(context->vc) {
+    librdf_log(query->world, 0, LIBRDF_LOG_ERROR, LIBRDF_FROM_QUERY, NULL,
+               "Virtuoso query cannot be executed again until its result is freed");
+    return NULL;
+  }
+  context->vc = librdf_storage_virtuoso_get_handle(storage);
+  if(!context->vc)
+    return NULL;
+  context->storage = storage;
+  librdf_storage_add_reference(storage);
+  context->result_users = 1;
   context->numCols = 0;
   context->failed = 0;
   context->eof = 1;
   context->row_count = 0;
   context->limit= -1;
   context->offset= -1;
-  virtuoso_free_result(query);
-  SQLCloseCursor(context->vc->hstmt);
 
   pref_len = strlen(pref);
   query_string_len = strlen((char *)context->query_string);
@@ -261,12 +283,12 @@ librdf_query_virtuoso_execute(librdf_query* query, librdf_model* model)
 #endif
   rc = SQLExecDirect(context->vc->hstmt, (SQLCHAR *)cmd, SQL_NTS);
   if(!SQL_SUCCEEDED(rc)) {
-    context->result_type = VQUERY_RESULTS_SYNTAX;
     rdf_virtuoso_ODBC_Errors("SQLExecDirect()", context->storage->world,
                              context->vc);
     goto error;
   }
 
+  executed = 1;
   rc = SQLNumResultCols(context->vc->hstmt, &context->numCols);
   if(!SQL_SUCCEEDED(rc)) {
     rdf_virtuoso_ODBC_Errors("SQLNumResultCols()", context->storage->world,
@@ -316,11 +338,9 @@ librdf_query_virtuoso_execute(librdf_query* query, librdf_model* model)
   }
 
   results = LIBRDF_MALLOC(librdf_query_results*, sizeof(*results));
-  if(!results) {
-    SQLCloseCursor(context->vc->hstmt);
-  } else {
-    results->query = query;
-  }
+  if(!results)
+    goto error;
+  results->query = query;
 
   rc = librdf_query_virtuoso_results_next(results);
   if(rc == 2) /* ERROR */
@@ -341,7 +361,7 @@ error:
     LIBRDF_FREE(librdf_query_results*, results);
 
   context->failed = 1;
-  virtuoso_free_result(query);
+  virtuoso_free_result(query, executed);
   return NULL;
 }
 
@@ -462,22 +482,27 @@ librdf_query_virtuoso_results_next(librdf_query_results *query_results)
   } else if(rc != SQL_SUCCESS && rc != SQL_SUCCESS_WITH_INFO) {
     rdf_virtuoso_ODBC_Errors((char *)"SQLFetch", context->storage->world,
                              context->vc);
+    context->failed = 1;
     return 2;
   }
 
   for(col = 1; col <= context->numCols; col++) {
     data = context->vc->v_GetDataCHAR(context->storage->world, context->vc,
                                     col, &is_null);
-    if(!data && !is_null)
+    if(!data && !is_null) {
+      context->failed = 1;
       return 2;
+    }
 
     if(!data || is_null) {
       node = NULL;
     } else {
       node = context->vc->v_rdf2node(context->storage, context->vc, col, data);
       LIBRDF_FREE(char*, (char*) data);
-      if(!node)
-	return 2;
+      if(!node) {
+        context->failed = 1;
+        return 2;
+      }
     }
     context->colValues[col-1]=node;
   }
@@ -719,15 +744,7 @@ librdf_query_virtuoso_free_results(librdf_query_results* query_results)
 #ifdef VIRTUOSO_STORAGE_DEBUG
   fprintf(stderr, "librdf_query_virtuoso_free_results \n");
 #endif
-  if(!context->failed && context->numCols) {
-    SQLCloseCursor(context->vc->hstmt);
-  }
-
-  virtuoso_free_result(query);
-  context->eof = 1;
-  context->numCols = 0;
-  context->row_count = 0;
-  context->result_type = VQUERY_RESULTS_UNKNOWN;
+  virtuoso_free_result(query, context->numCols > 0);
 }
 
 
@@ -1088,6 +1105,8 @@ librdf_query_virtuoso_query_results_finished(void* context)
     if(scontext->graph)
       librdf_free_node(scontext->graph);
 
+    virtuoso_free_result(scontext->query, 1);
+    librdf_free_query(scontext->query);
     LIBRDF_FREE(librdf_query_virtuoso_stream_context, scontext);
   }
 }
@@ -1138,6 +1157,9 @@ librdf_query_virtuoso_results_as_stream(librdf_query_results* query_results)
     return NULL;
   }
 
+  /* The stream can outlive both the result and the caller's query. */
+  query->usage++;
+  context->result_users++;
   col = 0;
   if(scontext->numCols > 3) {
     scontext->graph=context->colValues[col];

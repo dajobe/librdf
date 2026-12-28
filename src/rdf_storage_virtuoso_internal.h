@@ -53,6 +53,8 @@ struct librdf_storage_virtuoso_connection_s {
 void librdf_virtuoso_odbc_errors(const char *where, librdf_world *world,
                                  librdf_storage_virtuoso_connection *handle,
                                  SQLSMALLINT type, librdf_log_facility facility);
+librdf_storage_virtuoso_connection* librdf_storage_virtuoso_get_handle(librdf_storage* storage);
+librdf_query_results* librdf_query_virtuoso_execute_on_storage(librdf_query* query, librdf_storage* storage);
 
 
 typedef int vquery_results_type;
@@ -67,13 +69,13 @@ typedef int vquery_results_type;
 typedef struct
 {
   librdf_query *query;        /* librdf query object */
-  librdf_model *model;
   char *language;            /* rasqal query language name to use */
   unsigned char *query_string;
   librdf_uri *uri;           /* base URI or NULL */
 
   librdf_storage_virtuoso_connection *vc;
   librdf_storage *storage;
+  int result_users;
   int failed;
   int eof;
   short numCols;
