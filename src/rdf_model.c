@@ -289,6 +289,10 @@ librdf_model_enumerate(librdf_world* world,
  * The options are encoded as described in librdf_hash_from_string()
  * and can be NULL if none are required.
  *
+ * Several models can use the same storage at the same time, from Redland
+ * 1.0.18.  They all see the same statements and share any transaction.  The
+ * storage is closed when the last of them is freed.
+ *
  * Return value: a new #librdf_model object or NULL on failure
  */
 librdf_model*
@@ -1963,6 +1967,9 @@ int test_model_graph_names(librdf_world *world, const char *program,
 int test_model_reopen(librdf_world *world, const char *program,
                       const char *storage_type, const char *storage_name,
                       const char *storage_options, int expected_size);
+int test_model_sharing(librdf_world *world, const char *program,
+                       const char *storage_type, const char *storage_name,
+                       const char *storage_options);
 int test_model(librdf_world *world, const char *program,
     const char *storage_type, const char *storage_name, const char* storage_options);
 
@@ -2004,6 +2011,26 @@ main(int argc, char *argv[])
 #endif
      test_model_reopen(world, program, "hashes", "test-reopen",
                        "hash-type='memory'", 1)) {
+    status = 1;
+    goto tidy;
+  }
+
+  /* Test two models using one storage */
+  if(test_model_sharing(world, program, "memory", NULL, NULL) ||
+     test_model_sharing(world, program, "hashes", "test-sharing",
+                        "hash-type='memory'") ||
+#ifdef HAVE_BDB_HASH
+     test_model_sharing(world, program, "hashes", "test-sharing",
+                        "hash-type='bdb',dir='.',new='yes'") ||
+#endif
+#ifdef STORAGE_TREES
+     test_model_sharing(world, program, "trees", NULL, NULL) ||
+#endif
+#ifdef STORAGE_FILE
+     test_model_sharing(world, program, "file", "test-sharing.rdf", NULL) ||
+#endif
+     test_model_sharing(world, program, "sqlite", "test-sharing.db",
+                        "new='yes'")) {
     status = 1;
     goto tidy;
   }
@@ -2647,6 +2674,114 @@ test_model_reopen(librdf_world *world, const char *program,
   if(model)
     librdf_free_model(model);
   librdf_free_storage(storage);
+
+  return status;
+}
+
+
+/* Use a storage from two models, and from one after the other is freed */
+int
+test_model_sharing(librdf_world *world, const char *program,
+                   const char *storage_type, const char *storage_name,
+                   const char *storage_options)
+{
+  librdf_storage *storage;
+  librdf_model *model1 = NULL;
+  librdf_model *model2 = NULL;
+  int is_file = !strcmp(storage_type, "file");
+  int size1;
+  int size2;
+  int status = 1;
+
+  fprintf(stderr, "%s: Testing two models on one %s storage\n", program,
+          storage_type);
+
+  if(is_file)
+    remove(storage_name);
+
+  storage = librdf_new_storage(world, storage_type, storage_name,
+                               storage_options);
+  if(!storage) {
+    fprintf(stderr, "%s: WARNING: Failed to create new %s storage\n", program,
+            storage_type);
+    return 0;
+  }
+
+  model1 = librdf_new_model(world, storage, NULL);
+  if(!model1 || add_numbered_statement(world, model1, 1)) {
+    fprintf(stderr, "%s: Failed to create first model or add to it\n",
+            program);
+    goto tidy;
+  }
+
+  model2 = librdf_new_model(world, storage, NULL);
+  if(!model2 || add_numbered_statement(world, model2, 2)) {
+    fprintf(stderr, "%s: Failed to create second model or add to it\n",
+            program);
+    goto tidy;
+  }
+
+  size1 = count_statements(model1);
+  size2 = count_statements(model2);
+  if(size1 != 2 || size2 != 2) {
+    fprintf(stderr, "%s: models have %d and %d statements, expected 2\n",
+            program, size1, size2);
+    goto tidy;
+  }
+
+  librdf_free_model(model1);
+  model1 = NULL;
+
+  if(is_file) {
+    /* Freeing any model saves the file */
+    librdf_storage *saved_storage;
+    librdf_model *saved_model = NULL;
+
+    size1 = -1;
+    saved_storage = librdf_new_storage(world, storage_type, storage_name,
+                                       storage_options);
+    if(saved_storage)
+      saved_model = librdf_new_model(world, saved_storage, NULL);
+    if(saved_model) {
+      size1 = count_statements(saved_model);
+      librdf_free_model(saved_model);
+    }
+    if(saved_storage)
+      librdf_free_storage(saved_storage);
+    if(size1 != 2) {
+      fprintf(stderr, "%s: saved file has %d statements, expected 2\n",
+              program, size1);
+      goto tidy;
+    }
+  }
+
+  size1 = count_statements(model2);
+  if(add_numbered_statement(world, model2, 3)) {
+    fprintf(stderr, "%s: Failed to add after freeing the first model\n",
+            program);
+    goto tidy;
+  }
+  size2 = count_statements(model2);
+  if(size1 != 2 || size2 != 3) {
+    fprintf(stderr,
+            "%s: remaining model has %d then %d statements, expected 2 then 3\n",
+            program, size1, size2);
+    goto tidy;
+  }
+
+  status = 0;
+
+  tidy:
+  if(model1)
+    librdf_free_model(model1);
+  if(model2)
+    librdf_free_model(model2);
+  librdf_free_storage(storage);
+  if(is_file) {
+    remove(storage_name);
+    /* the backup made by the last save */
+    remove("test-sharing.rdf~");
+  }
 
   return status;
 }

@@ -48,6 +48,11 @@ struct librdf_storage_s
   void *instance;
   int index_contexts;
   struct librdf_storage_factory_s* factory;
+
+  /* number of librdf_storage_open() calls without a librdf_storage_close(),
+   * which is the number of models using this storage
+   */
+  int open_count;
 };
 
 void librdf_init_storage_list(librdf_world *world);

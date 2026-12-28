@@ -846,15 +846,28 @@ librdf_storage_get_world(librdf_storage *storage)
  * Start a model / storage association.
  *
  * This is ended with librdf_storage_close()
- * 
+ *
+ * A storage can be associated with several models at the same time.
+ * Only the first association opens the storage itself; the others share it.
+ *
  * Return value: non 0 on failure
  **/
 int
-librdf_storage_open(librdf_storage* storage, librdf_model* model) 
+librdf_storage_open(librdf_storage* storage, librdf_model* model)
 {
+  int rc;
+
   LIBRDF_ASSERT_OBJECT_POINTER_RETURN_VALUE(storage, librdf_storage, 1);
 
-  return storage->factory->open(storage, model);
+  if(!storage->open_count) {
+    rc = storage->factory->open(storage, model);
+    if(rc)
+      return rc;
+  }
+
+  storage->open_count++;
+
+  return 0;
 }
 
 
@@ -863,13 +876,23 @@ librdf_storage_open(librdf_storage* storage, librdf_model* model)
  * @storage: #librdf_storage object
  *
  * End a model / storage association.
- * 
+ *
+ * The storage itself is closed when its last association ends.  Ending an
+ * earlier one synchronises the storage as librdf_storage_sync() does.
+ *
  * Return value: non 0 on failure
  **/
 int
 librdf_storage_close(librdf_storage* storage)
 {
   LIBRDF_ASSERT_OBJECT_POINTER_RETURN_VALUE(storage, librdf_storage, 1);
+
+  if(storage->open_count > 1) {
+    storage->open_count--;
+    return librdf_storage_sync(storage);
+  }
+
+  storage->open_count = 0;
 
   return storage->factory->close(storage);
 }

@@ -157,6 +157,12 @@ pre
 
 <h2>Storage class changes</h2>
 
+<p>Several models can now use the same storage at the same time.  The storage
+is opened by the first model and closed when the last one is freed.  Before,
+making a second model or freeing either one could lose triples or crash,
+depending on the storage.
+</p>
+
 <p>file storage: A save now writes the new file completely and reads it back
 before replacing the existing one.  If anything fails, the existing file and
 its backup are kept and a later sync tries again.  Files with names
