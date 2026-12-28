@@ -368,6 +368,10 @@ librdf_new_query(librdf_world *world,
  * Should create a new query in the same context as the existing one
  * as appropriate.
  *
+ * None of the query languages in Redland supports this at present, so it
+ * logs an error and returns NULL.  Before Redland 1.0.18 it ended the
+ * program instead.
+ *
  * Return value: a new #librdf_query object or NULL on failure
  */
 librdf_query*
@@ -377,9 +381,10 @@ librdf_new_query_from_query(librdf_query* old_query)
 
   LIBRDF_ASSERT_OBJECT_POINTER_RETURN_VALUE(old_query, librdf_query, NULL);
 
-  /* FIXME: fail if clone is not supported by this query (factory) */
   if(!old_query->factory->clone) {
-    LIBRDF_FATAL1(old_query->world, LIBRDF_FROM_QUERY, "clone not implemented for query factory");
+    librdf_log(old_query->world, 0, LIBRDF_LOG_ERROR, LIBRDF_FROM_QUERY, NULL,
+               "clone method not implemented for query factory %s",
+               old_query->factory->name);
     return NULL;
   }
 
@@ -673,6 +678,7 @@ int
 main(int argc, char *argv[]) 
 {
   librdf_query* query;
+  librdf_query* query_copy;
   librdf_query_results* results;
   librdf_model* model;
   librdf_storage* storage;
@@ -741,6 +747,12 @@ main(int argc, char *argv[])
     fprintf(stderr, "%s: Failed to create new query\n", program);
     return(1);
   }
+
+  /* Copying a query may not be supported, but must not end the program */
+  fprintf(stdout, "%s: Copying query\n", program);
+  query_copy = librdf_new_query_from_query(query);
+  if(query_copy)
+    librdf_free_query(query_copy);
 
   /* do the query */
   if(!(results=librdf_model_query_execute(model, query))) {
