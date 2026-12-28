@@ -565,8 +565,10 @@ librdf_storage_mysql_init(librdf_storage* storage, const char *name,
   /* Save connection parameters */
   context->host = librdf_hash_get_del(options, "host");
   if(!context->host) {
+     /* an allocation failure is caught by the check below */
      context->host = LIBRDF_MALLOC(char*, 10);
-     strcpy(context->host, "localhost");
+     if(context->host)
+       strcpy(context->host, "localhost");
   }
 
   lport = librdf_hash_get_as_long(options, "port");
@@ -597,6 +599,10 @@ librdf_storage_mysql_init(librdf_storage* storage, const char *name,
   context->layout = librdf_hash_get_del(options, "layout");
   if(!context->layout) {
     context->layout = LIBRDF_MALLOC(char*, strlen(default_layout) + 1);
+    if(!context->layout) {
+      librdf_free_hash(options);
+      return 1;
+    }
     strcpy(context->layout, default_layout);
   }
 
@@ -1273,6 +1279,10 @@ librdf_storage_mysql_node_hash_common(librdf_storage* storage,
 
 
   prow = LIBRDF_CALLOC(pending_row*, 1, sizeof(*prow));
+  if(!prow) {
+    hash=0;
+    goto tidy;
+  }
   prow->key_len=1;
   prow->uints[0]=hash;
 
@@ -1280,6 +1290,7 @@ librdf_storage_mysql_node_hash_common(librdf_storage* storage,
    case LIBRDF_NODE_TYPE_RESOURCE:
      escaped_uri = LIBRDF_MALLOC(char*, nodelen * 2 + 1);
      if(!escaped_uri) {
+       free_pending_row(prow);
        hash=0;
        goto tidy;
      }
@@ -1297,6 +1308,13 @@ librdf_storage_mysql_node_hash_common(librdf_storage* storage,
       escaped_datatype = LIBRDF_MALLOC(char*, datatypelen * 2 + 1);
 
       if(!escaped_value || !escaped_lang || !escaped_datatype) {
+        if(escaped_value)
+          LIBRDF_FREE(char*, escaped_value);
+        if(escaped_lang)
+          LIBRDF_FREE(char*, escaped_lang);
+        if(escaped_datatype)
+          LIBRDF_FREE(char*, escaped_datatype);
+        free_pending_row(prow);
         hash=0;
         goto tidy;
       }
@@ -1325,6 +1343,7 @@ librdf_storage_mysql_node_hash_common(librdf_storage* storage,
     case LIBRDF_NODE_TYPE_BLANK:
       escaped_name = LIBRDF_MALLOC(char*, nodelen * 2 + 1);
       if(!escaped_name) {
+        free_pending_row(prow);
         hash=0;
         goto tidy;
       }
@@ -1341,6 +1360,7 @@ librdf_storage_mysql_node_hash_common(librdf_storage* storage,
       librdf_log(storage->world,
                  0, LIBRDF_LOG_ERROR, LIBRDF_FROM_STORAGE, NULL,
                  "Do not know how to store node type %d", node->type);
+      free_pending_row(prow);
       hash=0;
       goto tidy;
 
@@ -3058,8 +3078,9 @@ librdf_storage_mysql_transaction_commit(librdf_storage* storage)
       if(mysql_real_query(handle, query, strlen(query)) &&
          mysql_errno(handle) != ER_DUP_ENTRY) {
         librdf_log(storage->world, 0, LIBRDF_LOG_ERROR, LIBRDF_FROM_STORAGE, NULL,
-                   "MySQL insert into %s failed with error %s",
-                   table->name, mysql_error(handle));
+                   "MySQL insert into Statements" UINT64_T_FMT
+                   " failed with error %s",
+                   context->model, mysql_error(handle));
         raptor_free_stringbuffer(sb);
         librdf_storage_mysql_transaction_rollback(storage);    
         return 1;

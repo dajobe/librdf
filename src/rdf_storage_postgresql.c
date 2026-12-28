@@ -533,14 +533,17 @@ librdf_storage_postgresql_init(librdf_storage* storage, const char *name,
   /* Save connection parameters */
   context->host = librdf_hash_get(options, "host");
   if(!context->host) {
+     /* an allocation failure here is caught by the check below */
      context->host = LIBRDF_MALLOC(char*, 10);
-     strcpy(context->host,"localhost");
+     if(context->host)
+       strcpy(context->host,"localhost");
   }
 
   context->port = librdf_hash_get(options, "port");
   if(!context->port) {
      context->port = LIBRDF_MALLOC(char*, 10);
-     strcpy(context->port,"5432"); /* default postgresql port */
+     if(context->port)
+       strcpy(context->port,"5432"); /* default postgresql port */
   }
 
   context->dbname = librdf_hash_get(options, "database");
@@ -550,7 +553,8 @@ librdf_storage_postgresql_init(librdf_storage* storage, const char *name,
   context->user = librdf_hash_get(options, "user");
   if(context->user && !context->dbname) {
      context->dbname = LIBRDF_MALLOC(char*, strlen(context->user) + 1);
-     strcpy(context->dbname, context->user); /* default dbname=user */
+     if(context->dbname)
+       strcpy(context->dbname, context->user); /* default dbname=user */
   }
 
   context->password = librdf_hash_get(options, "password");
