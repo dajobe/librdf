@@ -1110,8 +1110,7 @@ librdf_storage_virtuoso_get_transaction_handle(librdf_storage* storage,
     return NULL;
 
   if(connection->transaction_aborted) {
-    /* The server has undone the transaction, so a read would not see its
-     * changes and a change could not be committed. */
+    /* The server aborted the transaction or a clear failed partway. */
     librdf_log(storage->world, 0, LIBRDF_LOG_ERROR, LIBRDF_FROM_STORAGE, NULL,
                "Virtuoso transaction has to be rolled back");
     return NULL;
@@ -2305,6 +2304,262 @@ end:
 
 
 /*
+ * librdf_storage_virtuoso_name_execute:
+ * @storage: the storage
+ * @handle: connection handle
+ * @statement: statement to execute
+ * @name: name of a graph
+ * @parameters: number of parameters in @statement, all of which are the name
+ * @count: pointer to store the count that @statement returns, or NULL for a change
+ *
+ * INTERNAL - Execute a statement about one name
+ *
+ * Return value: 0 on success, > 0 if the statement was not executed
+ * or < 0 on failure
+ **/
+static int
+librdf_storage_virtuoso_name_execute(librdf_storage* storage,
+                                     librdf_storage_virtuoso_connection *handle,
+                                     const char *statement, const char *name,
+                                     int parameters, unsigned long *count)
+{
+  SQLLEN ind = SQL_NTS;
+  SQLSMALLINT columns;
+  int ret = -1;
+  int rc;
+  int i;
+
+  for(i = 1; i <= parameters; i++) {
+    if(BindCtxt(storage, handle, i, name, &ind)) {
+      ret = 1;
+      goto end;
+    }
+  }
+
+#ifdef LIBRDF_DEBUG_SQL
+  LIBRDF_DEBUG2("SQL: >>%s<<\n", statement);
+#endif
+  rc = SQLExecDirect(handle->hstmt, (SQLCHAR *)statement, SQL_NTS);
+  if(rc == SQL_NO_DATA) {
+    if(count)
+      goto bad_count;
+    ret = 0;
+    goto end;
+  }
+  if(!SQL_SUCCEEDED(rc)) {
+    rdf_virtuoso_ODBC_Errors("SQLExecDirect()", storage->world, handle);
+    goto end;
+  }
+
+  rc = SQLNumResultCols(handle->hstmt, &columns);
+  if(!SQL_SUCCEEDED(rc)) {
+    rdf_virtuoso_ODBC_Errors("SQLNumResultCols()", storage->world, handle);
+    goto end;
+  }
+  if(count) {
+    char buf[32];
+    char *tail;
+    SQLLEN len;
+
+    if(columns != 1)
+      goto bad_count;
+    rc = SQLFetch(handle->hstmt);
+    if(rc == SQL_NO_DATA)
+      goto bad_count;
+    if(!SQL_SUCCEEDED(rc)) {
+      rdf_virtuoso_ODBC_Errors("SQLFetch()", storage->world, handle);
+      goto end;
+    }
+    /* A graph can exceed SQL_C_LONG.  strtoul saturates on overflow,
+     * which can trigger the no-progress fallback but cannot mean empty. */
+    rc = SQLGetData(handle->hstmt, 1, SQL_C_CHAR, buf, sizeof(buf), &len);
+    if(!SQL_SUCCEEDED(rc)) {
+      rdf_virtuoso_ODBC_Errors("SQLGetData()", storage->world, handle);
+      goto end;
+    }
+    if(len <= 0 || len >= (SQLLEN)sizeof(buf))
+      goto bad_count;
+    *count = strtoul(buf, &tail, 10);
+    if(buf[0] < '0' || buf[0] > '9' || tail != buf + len)
+      goto bad_count;
+  }
+
+  /* Consume any update report and check for deferred fetch errors,
+   * including an incomplete aggregate due to a result timeout. */
+  if(columns) {
+    rc = SQLFetch(handle->hstmt);
+    while(!count && SQL_SUCCEEDED(rc))
+      rc = SQLFetch(handle->hstmt);
+    if(SQL_SUCCEEDED(rc))
+      goto bad_count;
+    if(rc != SQL_NO_DATA) {
+      rdf_virtuoso_ODBC_Errors("SQLFetch()", storage->world, handle);
+      goto end;
+    }
+  }
+  ret = 0;
+  goto end;
+
+bad_count:
+  librdf_log(storage->world, 0, LIBRDF_LOG_ERROR, LIBRDF_FROM_STORAGE, NULL,
+             "Expected one non-negative Virtuoso count");
+
+end:
+  rc = SQLFreeStmt(handle->hstmt, SQL_CLOSE);
+  if(!SQL_SUCCEEDED(rc)) {
+    LIBRDF_VIRTUOSO_CONNECTION_OF(handle)->broken = 1;
+    rdf_virtuoso_ODBC_Errors("SQLFreeStmt(SQL_CLOSE)", storage->world, handle);
+    ret = -1;
+  }
+  rc = SQLFreeStmt(handle->hstmt, SQL_RESET_PARAMS);
+  if(!SQL_SUCCEEDED(rc)) {
+    LIBRDF_VIRTUOSO_CONNECTION_OF(handle)->broken = 1;
+    rdf_virtuoso_ODBC_Errors("SQLFreeStmt(SQL_RESET_PARAMS)", storage->world, handle);
+    ret = -1;
+  }
+  return ret;
+}
+
+
+/*
+ * librdf_storage_virtuoso_get_version:
+ * @storage: the storage
+ * @handle: connection handle
+ * @version: buffer for the version of the server, such as 07.20.3234
+ * @length: size of @version
+ *
+ * INTERNAL - Get the version of the server, in a form that strcmp() can order
+ *
+ * Return value: non-zero on failure
+ **/
+static int
+librdf_storage_virtuoso_get_version(librdf_storage* storage,
+                                    librdf_storage_virtuoso_connection *handle,
+                                    char *version, SQLSMALLINT length)
+{
+  int rc;
+
+  rc = SQLGetInfo(handle->hdbc, SQL_DBMS_VER, version, length, NULL);
+  if(!SQL_SUCCEEDED(rc)) {
+    librdf_virtuoso_odbc_errors("SQLGetInfo(SQL_DBMS_VER)", storage->world,
+                                handle, SQL_HANDLE_DBC, LIBRDF_FROM_STORAGE);
+    return 1;
+  }
+  return 0;
+}
+
+
+/*
+ * librdf_storage_virtuoso_clear_graph:
+ * @storage: the storage
+ * @handle: connection handle
+ * @graph: graph name
+ *
+ * INTERNAL - Remove all the triples of a graph
+ *
+ * CLEAR GRAPH searches for the triples with exclusive locks.  Those
+ * conflict with other transactions' uncommitted triples near them in the
+ * indexes, including ones in other graphs, so transactions that clear and
+ * fill different graphs deadlock or stop each other.  In Virtuoso 6 it
+ * also commits the transaction.  In a transaction, search with shared
+ * locks instead.  At the default isolation level that does not wait, and
+ * each triple is still locked as it is removed.
+ *
+ * Do not add anything to the graph here to lock it, even if the same
+ * transaction removes it.  When Virtuoso 7 recovers from a crash it can
+ * apply the changes of one transaction in another order, and then what was
+ * added stays.
+ *
+ * Return value: non-zero on failure
+ **/
+static int
+librdf_storage_virtuoso_clear_graph(librdf_storage* storage,
+                                    librdf_storage_virtuoso_connection *handle,
+                                    const char *graph)
+{
+  const char *clear_statement="sparql clear graph iri(\?\?)";
+  const char *delete_statement="sparql define input:storage \"\" define sql:table-option \"__lock\" delete from graph iri(\?\?) { \?s \?p \?o } where { graph `iri(\?\?)` { \?s \?p \?o } }";
+  const char *old_delete_statement="sparql define input:storage \"\" delete from graph iri(\?\?) { \?s \?p \?o } where { graph `iri(\?\?)` { \?s \?p \?o } }";
+  /* Unlike SPARQL, this counts triples that the user is not allowed to read */
+  const char *count_statement="select count(*) from DB.DBA.RDF_QUAD where G = iri_to_id(\?, 0)";
+  librdf_storage_virtuoso_instance* context;
+  char version[32] = "";
+  unsigned long total;
+  unsigned long before;
+  unsigned long left;
+  int ret;
+
+  context = (librdf_storage_virtuoso_instance*)storage->instance;
+
+  if(!context->transaction_handle)
+    return librdf_storage_virtuoso_name_execute(storage, handle,
+                                                clear_statement, graph, 1, NULL);
+
+  if(librdf_storage_virtuoso_get_version(storage, handle, version, sizeof(version)))
+    return -1;
+  /* Virtuoso 7.1, the first with this lock option, reports 07.10.xxxx */
+  if(strcmp(version, "07.10") < 0)
+    delete_statement = old_delete_statement;
+
+  ret = librdf_storage_virtuoso_name_execute(storage, handle, count_statement,
+                                             graph, 1, &total);
+  if(ret)
+    return ret;
+
+  if(!total) {
+    /* The older statement could wait for changes to other graphs */
+    if(delete_statement == old_delete_statement)
+      return 0;
+    /* Nothing is removed, but this fails if the user has no right to */
+    return librdf_storage_virtuoso_name_execute(storage, handle,
+                                                delete_statement, graph, 2, NULL);
+  }
+
+  /* A server can limit how many triples one statement removes, without
+   * reporting it, so repeat until the graph is empty. */
+  for(left = total; left > 0; ) {
+    before = left;
+    ret = librdf_storage_virtuoso_name_execute(storage, handle,
+                                               delete_statement, graph, 2, NULL);
+    if(ret) {
+      /* When it is refused, the transaction is still as it was */
+      if(!LIBRDF_VIRTUOSO_CONNECTION_OF(handle)->transaction_aborted &&
+         !LIBRDF_VIRTUOSO_CONNECTION_OF(handle)->broken &&
+         !librdf_storage_virtuoso_name_execute(storage, handle, count_statement,
+                                               graph, 1, &left) &&
+         left == total)
+        return ret;
+      break;
+    }
+
+    ret = librdf_storage_virtuoso_name_execute(storage, handle, count_statement,
+                                               graph, 1, &left);
+    if(ret)
+      break;
+
+    if(left >= before) {
+      /* The search cannot find the triples, such as for a user who can write
+       * to the graph but not read it. */
+      if(strcmp(version, "07.00") < 0) {
+        librdf_log(storage->world, 0, LIBRDF_LOG_ERROR, LIBRDF_FROM_STORAGE, NULL,
+                   "Virtuoso cannot clear graph %s in a transaction", graph);
+        ret = -1;
+      } else
+        ret = librdf_storage_virtuoso_name_execute(storage, handle,
+                                                   clear_statement, graph, 1, NULL);
+      break;
+    }
+  }
+
+  /* Do not let a commit save part of this */
+  if(ret)
+    LIBRDF_VIRTUOSO_CONNECTION_OF(handle)->transaction_aborted = 1;
+
+  return ret;
+}
+
+
+/*
  * librdf_storage_virtuoso_remove_statement:
  * @storage: #librdf_storage object
  * @statement: #librdf_statement statement to remove
@@ -2338,7 +2593,6 @@ librdf_storage_virtuoso_context_remove_statement(librdf_storage* storage,
 {
   const char *sdelete="sparql define output:format '_JAVA_' delete from graph iri(\?\?) {`iri(\?\?)` `iri(\?\?)` `bif:__rdf_long_from_batch_params(\?\?,\?\?,\?\?)`}";
   const char *sdelete_match="sparql delete from graph <%s> { %s %s %s } from <%s> where { %s %s %s }";
-  const char *sdelete_graph="sparql clear graph iri(\?\?)";
   char *query = NULL;
   librdf_storage_virtuoso_connection *handle = NULL;
   int rc;
@@ -2375,18 +2629,8 @@ librdf_storage_virtuoso_context_remove_statement(librdf_storage* storage,
   nobject = librdf_statement_get_object(statement);
 
   if(nsubject == NULL && npredicate == NULL && nobject == NULL && ctxt_node != NULL) {
-    ind = SQL_NTS;
-    rc = BindCtxt(storage, handle, 1, ctxt_node, &ind);
-    if(rc) {
-      ret = 1;
-      goto end;
-    }
-    rc = SQLExecDirect(handle->hstmt,(SQLCHAR *)sdelete_graph, SQL_NTS);
-    if(!SQL_SUCCEEDED(rc)) {
-      rdf_virtuoso_ODBC_Errors("SQLExecDirect()", storage->world, handle);
-      ret = -1;
-      goto end;
-    }
+    ret = librdf_storage_virtuoso_clear_graph(storage, handle, ctxt_node);
+    goto release;
   } else if(nsubject != NULL && npredicate != NULL && nobject != NULL &&
             ctxt_node != NULL) {
     ind = SQL_NTS;
@@ -2465,6 +2709,7 @@ end:
     LIBRDF_FREE(char*, predicate);
   if(object)
     LIBRDF_FREE(char*, object);
+release:
   if(handle) {
     librdf_storage_virtuoso_release_handle(storage, handle);
   }
@@ -2486,12 +2731,9 @@ static int
 librdf_storage_virtuoso_context_remove_statements(librdf_storage* storage,
                                                   librdf_node* context_node)
 {
-  const char *remove_statements="sparql clear graph iri(\?\?)";
   librdf_storage_virtuoso_connection *handle = NULL;
-  int rc;
-  int ret = 0;
+  int ret = 1;
   const char *ctxt_node;
-  SQLLEN ind = SQL_NTS;
 
 #ifdef VIRTUOSO_STORAGE_DEBUG
   fprintf(stderr, "librdf_storage_virtuoso_context_remove_statements \n");
@@ -2503,37 +2745,10 @@ librdf_storage_virtuoso_context_remove_statements(librdf_storage* storage,
     return 1;
 
   ctxt_node = librdf_storage_virtuoso_icontext2string(storage, context_node);
-  if(!ctxt_node) {
-    ret = 1;
-    goto end;
-  }
+  if(ctxt_node)
+    ret = librdf_storage_virtuoso_clear_graph(storage, handle, ctxt_node);
 
-  rc = BindCtxt(storage, handle, 1, ctxt_node, &ind);
-  if(rc) {
-    ret = 1;
-    goto end;
-  }
-
-
-#ifdef VIRTUOSO_STORAGE_DEBUG
-  printf("SQL: >>%s<<\n", remove_statements);
-#endif
-#ifdef LIBRDF_DEBUG_SQL
-  LIBRDF_DEBUG2("SQL: >>%s<<\n", remove_statements);
-#endif
-
-  rc = SQLExecDirect(handle->hstmt,(SQLCHAR *)remove_statements, SQL_NTS);
-  if(!SQL_SUCCEEDED(rc)) {
-    rdf_virtuoso_ODBC_Errors("SQLExecDirect()", storage->world, handle);
-    ret = -1;
-    goto end;
-  }
-
-end:
-  SQLFreeStmt(handle->hstmt, SQL_RESET_PARAMS);
-  if(handle) {
-    librdf_storage_virtuoso_release_handle(storage, handle);
-  }
+  librdf_storage_virtuoso_release_handle(storage, handle);
 
   return ret;
 }
@@ -3412,7 +3627,8 @@ librdf_storage_virtuoso_transaction_end(librdf_storage* storage,
   context->transaction_handle = NULL;
 
   if(completion == SQL_COMMIT && (handle->transaction_aborted || handle->broken)) {
-    /* A commit could save only the work after a server abort. */
+    /* A commit could save only the work after a server abort, or a
+     * partially cleared graph. */
     librdf_log(storage->world, 0, LIBRDF_LOG_ERROR, LIBRDF_FROM_STORAGE, NULL,
                "Virtuoso cannot safely commit this transaction");
     completion = SQL_ROLLBACK;

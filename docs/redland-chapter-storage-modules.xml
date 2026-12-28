@@ -627,6 +627,23 @@ with a handle ignores the handle.
   back and start it again.  A commit fails, and also ends the transaction
   with a rollback.  If the connection fails during commit, the outcome can
   be unknown.</para></listitem>
+  <listitem><para>Clearing a graph in a transaction removes the triples
+  that the transaction can see.  At the default isolation level of
+  Virtuoso 7, it does not wait for transactions that only add triples to
+  the graph, so what they commit can remain.  Virtuoso 6 does wait for
+  them.  If two transactions clear the same graph and it has triples to
+  remove, the second one waits for the first one to end and then also
+  removes the triples that it committed.  If the graph is empty, neither
+  waits, and the triples that both then add to it can remain.  If a clear
+  fails partway, the transaction has to be rolled back.  Unlike a clear
+  outside a transaction, it normally keeps the HTTP cache records that the
+  Virtuoso Sponger has for the graph.</para>
+  <para>With Virtuoso before 7.1, for a user who can write to the graph
+  but not read it, or at repeatable-read isolation or higher, transactions
+  that clear a graph can deadlock with, or wait for, ones that only use
+  other graphs.  With Virtuoso 6, a user who can write to a graph but not
+  read it cannot clear it in a transaction, and has to roll the transaction
+  back after trying.</para></listitem>
   <listitem><para>If a Virtuoso 7 server stops without shutting down, a
   triple that one transaction both added and removed can be back in the
   store when the server starts again, even though that transaction was

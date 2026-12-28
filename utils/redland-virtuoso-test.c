@@ -981,6 +981,73 @@ main(int argc, char *argv[])
       endTest(1, " the stream and the changes shared the transaction\n");
   }
 
+  /***** Test 23 *****/
+  startTest(23, " Clear the graph in a transaction and roll back \n");
+  {
+    librdf_storage* saved_storage;
+    librdf_model* saved;
+    int before;
+    int cleared=-1;
+    int during=-1;
+    int restored=0;
+
+    before=librdf_model_size(model);
+    saved_storage=librdf_new_storage(world, "memory", NULL, NULL);
+    saved=saved_storage ? librdf_new_model(world, saved_storage, NULL) : NULL;
+    stream=librdf_model_context_as_stream(model, context_node);
+    rc=!saved || !stream || librdf_model_add_statements(saved, stream) ||
+       before < 1 || librdf_model_size(saved) != before;
+    if(stream)
+      librdf_free_stream(stream);
+
+    if(!rc)
+      rc=librdf_model_transaction_start(model);
+    if(!rc) {
+      rc=add_triple(world, context_node, model, "aa", "clear1", "cc");
+      stream=rc ? NULL : librdf_model_context_as_stream(model, context_node);
+      if(stream) {
+        rc=librdf_model_context_remove_statements(model, context_node);
+        librdf_free_stream(stream);
+      } else
+        rc=1;
+      if(!rc) {
+        cleared=librdf_model_size(model);
+        rc=add_triple(world, context_node, model, "aa", "clear2", "cc");
+        during=librdf_model_size(model);
+      }
+      rc |= librdf_model_transaction_rollback(model);
+    }
+
+    if(!rc) {
+      stream=librdf_model_context_as_stream(model, context_node);
+      rc=!stream;
+      while(!rc && !librdf_stream_end(stream)) {
+        librdf_statement* stmt=librdf_stream_get_object(stream);
+        if(!stmt || librdf_model_remove_statement(saved, stmt))
+          rc=1;
+        else
+          restored++;
+        librdf_stream_next(stream);
+      }
+      if(stream)
+        librdf_free_stream(stream);
+    }
+    if(saved)
+      librdf_free_model(saved);
+    if(saved_storage)
+      librdf_free_storage(saved_storage);
+    if(rc)
+      endTest(0, " failed to clear the graph or restore its original triples\n");
+    else if(cleared != 0 || during != 1)
+      endTest(0, " expected 0 then 1 triples in the transaction, found %d then %d\n",
+              cleared, during);
+    else if(restored != before)
+      endTest(0, " rollback left %d triples, expected the original %d\n",
+              restored, before);
+    else
+      endTest(1, " rollback restored the cleared graph\n");
+  }
+
 
 cleanup:
   getTotal();
