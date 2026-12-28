@@ -303,9 +303,13 @@ librdf_world_open(librdf_world *world)
 {
   int rc = 0;
   
-  if(world->opened++)
+  /* A flag, not a count: this is called at the start of most
+   * operations and a count would wrap around to 0 in a long run
+   */
+  if(world->opened)
     return;
-  
+  world->opened = 1;
+
   librdf_world_init_mutex(world);
 
   /* Digests second, lots of things use these */
@@ -736,6 +740,16 @@ librdf_calloc_memory(size_t nmemb, size_t size)
 /* one more prototype */
 int main(int argc, char *argv[]);
 
+static int log_count = 0;
+
+static int
+count_log_handler(void *user_data, librdf_log_message *message)
+{
+  log_count++;
+  fprintf(stderr, "log message: %s\n", librdf_log_message_message(message));
+  return 1;
+}
+
 
 int
 main(int argc, char *argv[]) 
@@ -797,6 +811,29 @@ main(int argc, char *argv[])
   LIBRDF_FREE(char*, id);
 
   fprintf(stdout, "%s: Deleting world\n", program);
+  librdf_free_world(world);
+
+
+  /* Test that opening an open world again does nothing, however many
+   * times it has been opened before
+   */
+  fprintf(stdout, "%s: Opening a world many times\n", program);
+  world = librdf_new_world();
+  if(!world) {
+    fprintf(stderr, "%s: librdf_new_world failed\n", program);
+    return 1;
+  }
+  librdf_world_set_logger(world, NULL, count_log_handler);
+  librdf_world_open(world);
+  /* the state an open counter had just before it wrapped around to 0 */
+  world->opened = -1;
+  librdf_world_open(world);
+  librdf_world_open(world);
+  if(log_count) {
+    fprintf(stderr, "%s: opening an open world again logged %d messages\n",
+            program, log_count);
+    return 1;
+  }
   librdf_free_world(world);
 
   /* keep gcc -Wall happy */
