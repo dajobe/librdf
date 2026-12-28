@@ -1960,6 +1960,9 @@ int test_model_cloning(char const *program, librdf_world *);
 int test_model_graph_names(librdf_world *world, const char *program,
                            const char *storage_type, const char *storage_name,
                            const char *storage_options, int blank_ok);
+int test_model_reopen(librdf_world *world, const char *program,
+                      const char *storage_type, const char *storage_name,
+                      const char *storage_options, int expected_size);
 int test_model(librdf_world *world, const char *program,
     const char *storage_type, const char *storage_name, const char* storage_options);
 
@@ -1990,6 +1993,17 @@ main(int argc, char *argv[])
                             "hash-type='memory',contexts='yes'", 1) ||
      test_model_graph_names(world, program, "sqlite", "test-graphs.db",
                             "new='yes'", 0)) {
+    status = 1;
+    goto tidy;
+  }
+
+  /* Test making a model again after freeing the only one */
+  if(test_model_reopen(world, program, "memory", NULL, NULL, 0) ||
+#ifdef STORAGE_TREES
+     test_model_reopen(world, program, "trees", NULL, NULL, 0) ||
+#endif
+     test_model_reopen(world, program, "hashes", "test-reopen",
+                       "hash-type='memory'", 1)) {
     status = 1;
     goto tidy;
   }
@@ -2535,6 +2549,101 @@ test_model_graph_names(librdf_world *world, const char *program,
     librdf_free_uri(uri);
   if(parser)
     librdf_free_parser(parser);
+  if(model)
+    librdf_free_model(model);
+  librdf_free_storage(storage);
+
+  return status;
+}
+
+
+/* Add a statement with a subject that depends on @n */
+static int
+add_numbered_statement(librdf_world *world, librdf_model *model, int n)
+{
+  char subject[40];
+
+  sprintf(subject, "http://example.org/s%d", n);
+  return librdf_model_add(model,
+                          librdf_new_node_from_uri_string(world, (const unsigned char*)subject),
+                          librdf_new_node_from_uri_string(world, (const unsigned char*)"http://example.org/p"),
+                          librdf_new_node_from_uri_string(world, (const unsigned char*)"http://example.org/o"));
+}
+
+
+/* Count the statements in a model by listing them; returns < 0 on failure */
+static int
+count_statements(librdf_model *model)
+{
+  librdf_stream *stream = librdf_model_as_stream(model);
+  int count = 0;
+
+  if(!stream)
+    return -1;
+
+  for(; !librdf_stream_end(stream); librdf_stream_next(stream))
+    count++;
+  librdf_free_stream(stream);
+
+  return count;
+}
+
+
+/* Free the only model of a storage with one statement and make a new one,
+ * which must have @expected_size statements and be usable.
+ */
+int
+test_model_reopen(librdf_world *world, const char *program,
+                  const char *storage_type, const char *storage_name,
+                  const char *storage_options, int expected_size)
+{
+  librdf_storage *storage;
+  librdf_model *model;
+  int size;
+  int new_size;
+  int status = 1;
+
+  fprintf(stderr, "%s: Testing a new model on a closed %s storage\n", program,
+          storage_type);
+
+  storage = librdf_new_storage(world, storage_type, storage_name,
+                               storage_options);
+  if(!storage) {
+    fprintf(stderr, "%s: WARNING: Failed to create new %s storage\n", program,
+            storage_type);
+    return 0;
+  }
+
+  model = librdf_new_model(world, storage, NULL);
+  if(!model || add_numbered_statement(world, model, 1)) {
+    fprintf(stderr, "%s: Failed to create model or add to it\n", program);
+    goto tidy;
+  }
+  librdf_free_model(model);
+
+  model = librdf_new_model(world, storage, NULL);
+  if(!model) {
+    fprintf(stderr, "%s: Failed to create a second model\n", program);
+    goto tidy;
+  }
+
+  size = count_statements(model);
+  if(add_numbered_statement(world, model, 2)) {
+    fprintf(stderr, "%s: Failed to add to the second model\n", program);
+    goto tidy;
+  }
+  new_size = count_statements(model);
+
+  if(size != expected_size || new_size != expected_size + 1) {
+    fprintf(stderr,
+            "%s: second model has %d then %d statements, expected %d then %d\n",
+            program, size, new_size, expected_size, expected_size + 1);
+    goto tidy;
+  }
+
+  status = 0;
+
+  tidy:
   if(model)
     librdf_free_model(model);
   librdf_free_storage(storage);

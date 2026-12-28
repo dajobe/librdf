@@ -178,8 +178,13 @@ librdf_storage_trees_terminate(librdf_storage* storage)
 static int
 librdf_storage_trees_open(librdf_storage* storage, librdf_model* model)
 {
-  /* nop */
-  return 0;
+  librdf_storage_trees_instance* context=(librdf_storage_trees_instance*)storage->instance;
+
+  /* Closing frees the graph, so opening again needs a new empty one */
+  if(!context->graph)
+    context->graph = librdf_storage_trees_graph_new(storage, NULL);
+
+  return (context->graph == NULL);
 }
 
 
