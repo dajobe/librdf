@@ -649,6 +649,35 @@ with a handle ignores the handle.
   store when the server starts again, even though that transaction was
   committed.  This is a fault in how the server recovers from its log and
   it affects every client.</para></listitem>
+  <listitem><para>When the first use of a datatype or language in the
+  database is rolled back, even in a search, Virtuoso can lose that
+  datatype or language from every literal stored with it later.  To prevent
+  this, the first time that a storage uses a new one in a change or search,
+  Redland adds its name to the database and commits it at once.  In a
+  transaction, this takes a second connection.  The name stays in the
+  database after a rollback.  Redland does not do this for Virtuoso
+  before 6.1.</para>
+  <para>Redland cannot prevent the fault for the text of a Virtuoso query or
+  for other clients.  When a storage that may change the database next uses
+  the name for the first time, Redland repairs the fault, usually also for
+  the literals that were stored in the meantime.  It cannot repair those
+  once the server has forgotten the name, such as after a restart.  If the
+  server stopped without shutting down, they can then get the next new
+  datatype or language instead.  Nor can it always repair them when several
+  other clients first used the name at the same time.</para>
+  <para>A transaction that is still open and has added a new datatype or
+  language, with a query or in another client, can keep Redland from
+  committing one, and so can a failure to open the second connection.  In a
+  transaction, Redland waits a few seconds for another client.  It then logs
+  a message and goes on without that.  It does not try again, with any name,
+  for a minute or until it starts or ends a transaction.  If a name cannot be
+  committed for another reason, such as a user who may only read, Redland
+  logs a message too, but only stops trying that name.  If a query of the
+  same transaction added the name, Redland does not notice and logs nothing.
+  The change or search itself can still wait for the other client, without a
+  time limit, and does so without a transaction too.  Until a later use
+  repairs it, the fault can occur if the transaction that added the name is
+  rolled back.</para></listitem>
   <listitem><para>With some versions of Virtuoso, listing the contexts
   can fail with a deadlock error while other transactions remove
   triples from any graph.  If the server aborts the transaction, roll

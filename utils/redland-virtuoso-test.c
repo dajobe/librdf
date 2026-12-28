@@ -72,6 +72,7 @@
 #include <ctype.h>
 #include <string.h>
 #include <stdarg.h>
+#include <time.h>
 
 #include <unistd.h>
 
@@ -1047,6 +1048,343 @@ main(int argc, char *argv[])
     else
       endTest(1, " rollback restored the cleared graph\n");
   }
+
+  /***** Test 24 *****/
+  startTest(24, " Roll back the first use of a datatype and then store it \n");
+  {
+    char datatype[100];
+    librdf_uri* datatype_uri;
+    int found=0;
+
+    /* The database keeps the name, so use one that it does not have */
+    sprintf(datatype, "http://example.org/datatype/%ld", (long)time(NULL));
+    datatype_uri=librdf_new_uri(world, (const unsigned char*)datatype);
+    subject=librdf_new_node_from_uri_string(world, (const unsigned char*)"aa");
+    predicate=librdf_new_node_from_uri_string(world, (const unsigned char*)"typed");
+    object=librdf_new_node_from_typed_literal(world, (const unsigned char*)"value",
+                                              NULL, datatype_uri);
+    librdf_free_uri(datatype_uri);
+    statement=librdf_new_statement_from_nodes(world, subject, predicate, object);
+
+    rc=librdf_model_transaction_start(model);
+    if(!rc) {
+      rc=librdf_model_context_add_statement(model, context_node, statement);
+      rc |= librdf_model_transaction_rollback(model);
+    }
+    rc |= librdf_model_context_add_statement(model, context_node, statement);
+
+    stream=rc ? NULL : librdf_model_context_as_stream(model, context_node);
+    if(!stream)
+      rc=1;
+    while(!rc && !librdf_stream_end(stream)) {
+      if(librdf_statement_equals(librdf_stream_get_object(stream), statement))
+        found++;
+      librdf_stream_next(stream);
+    }
+    if(stream)
+      librdf_free_stream(stream);
+    rc |= librdf_model_context_remove_statement(model, context_node, statement);
+
+    if(rc)
+      endTest(0, " failed to store or read the literal\n");
+    else if(found != 1)
+      endTest(0, " the literal lost its datatype\n");
+    else
+      endTest(1, " the literal kept its datatype\n");
+
+    librdf_free_statement(statement);
+  }
+
+  /***** Test 25 *****/
+  startTest(25, " Commit the first use of a language and let the server write it \n");
+  {
+    char language[40];
+    char command[300];
+    int found=0;
+
+    sprintf(language, "x-%ld", (long)time(NULL));
+    sprintf(command,
+            "define output:format \"NT\" construct { ?s ?p ?o } "
+            "where { graph <%s> { ?s ?p ?o . filter(lang(?o) = '%s') } }",
+            context, language);
+    subject=librdf_new_node_from_uri_string(world, (const unsigned char*)"aa");
+    predicate=librdf_new_node_from_uri_string(world, (const unsigned char*)"typed");
+    object=librdf_new_node_from_typed_literal(world, (const unsigned char*)"value",
+                                              language, NULL);
+    statement=librdf_new_statement_from_nodes(world, subject, predicate, object);
+
+    rc=librdf_model_transaction_start(model);
+    if(!rc) {
+      rc=librdf_model_context_add_statement(model, context_node, statement);
+      if(rc)
+        librdf_model_transaction_rollback(model);
+      else
+        rc=librdf_model_transaction_commit(model);
+    }
+
+    query=rc ? NULL : librdf_new_query(world, "vsparql", NULL,
+                                       (const unsigned char*)command, NULL);
+    results=query ? librdf_model_query_execute(model, query) : NULL;
+    if(results && librdf_query_results_is_bindings(results) &&
+       !librdf_query_results_finished(results)) {
+      librdf_node* value=librdf_query_results_get_binding_value(results, 0);
+      if(value && librdf_node_is_literal(value))
+        found=(strstr((const char*)librdf_node_get_literal_value(value),
+                      language) != NULL);
+      if(value)
+        librdf_free_node(value);
+    } else
+      rc=1;
+    if(results)
+      librdf_free_query_results(results);
+    if(query)
+      librdf_free_query(query);
+    query=NULL;
+    rc |= librdf_model_context_remove_statement(model, context_node, statement);
+
+    if(rc)
+      endTest(0, " failed to store the literal or to query it\n");
+    else if(!found)
+      endTest(0, " the server wrote the literal without its language\n");
+    else
+      endTest(1, " the server wrote the literal with its language\n");
+
+    librdf_free_statement(statement);
+  }
+
+
+  /***** Test 26 *****/
+  startTest(26, " Repair datatypes that a query rolled back \n");
+  {
+    /* The server stores the second with its own host name */
+    const char* beginnings[2]={ "http://example.org", "local:" };
+    char path[60];
+    int found=0;
+    int i;
+    int j;
+
+    sprintf(path, "/repaired/%ld", (long)time(NULL));
+    rc=0;
+    for(j=0; j < 2; j++) {
+      char datatype[100];
+      char command[300];
+      librdf_uri* datatype_uri;
+      librdf_statement* second;
+
+      sprintf(datatype, "%s%s", beginnings[j], path);
+      sprintf(command, "insert into graph <%s> { <aa> <typed> \"first\"^^<%s> }",
+              context, datatype);
+      datatype_uri=librdf_new_uri(world, (const unsigned char*)datatype);
+      subject=librdf_new_node_from_uri_string(world, (const unsigned char*)"aa");
+      predicate=librdf_new_node_from_uri_string(world, (const unsigned char*)"typed");
+      object=librdf_new_node_from_typed_literal(world, (const unsigned char*)"first",
+                                                NULL, datatype_uri);
+      statement=librdf_new_statement_from_nodes(world, subject, predicate, object);
+      second=librdf_new_statement_from_nodes(world,
+                                             librdf_new_node_from_node(subject),
+                                             librdf_new_node_from_node(predicate),
+                                             librdf_new_node_from_typed_literal(world,
+                                                                                (const unsigned char*)"second",
+                                                                                NULL, datatype_uri));
+      librdf_free_uri(datatype_uri);
+
+      /* The server stores the first literal without its datatype, as the
+       * first query added that and was rolled back */
+      if(!rc)
+        rc=librdf_model_transaction_start(model);
+      for(i=0; i < 2 && !rc; i++) {
+        query=librdf_new_query(world, "vsparql", NULL,
+                               (const unsigned char*)command, NULL);
+        results=query ? librdf_model_query_execute(model, query) : NULL;
+        if(results)
+          librdf_free_query_results(results);
+        else
+          rc=1;
+        if(query)
+          librdf_free_query(query);
+        query=NULL;
+        if(!i)
+          rc |= librdf_model_transaction_rollback(model);
+      }
+      if(!rc)
+        rc=librdf_model_context_add_statement(model, context_node, second);
+
+      stream=rc ? NULL : librdf_model_context_as_stream(model, context_node);
+      if(!stream)
+        rc=1;
+      while(!rc && !librdf_stream_end(stream)) {
+        object=librdf_statement_get_object(librdf_stream_get_object(stream));
+        datatype_uri=librdf_node_is_literal(object) ?
+          librdf_node_get_literal_value_datatype_uri(object) : NULL;
+        if(datatype_uri &&
+           strstr((const char*)librdf_uri_as_string(datatype_uri), path))
+          found++;
+        librdf_stream_next(stream);
+      }
+      if(stream)
+        librdf_free_stream(stream);
+      rc |= librdf_model_context_remove_statement(model, context_node, statement);
+      rc |= librdf_model_context_remove_statement(model, context_node, second);
+
+      librdf_free_statement(second);
+      librdf_free_statement(statement);
+    }
+
+    if(rc)
+      endTest(0, " failed to store or read the literals\n");
+    else if(found != 4)
+      endTest(0, " %d of 4 literals have their datatype\n", found);
+    else
+      endTest(1, " all literals have their datatype\n");
+  }
+
+
+  /***** Test 27 *****/
+  startTest(27, " Roll back the first use of a datatype next to new URIs \n");
+  {
+    char near_uri[3][100];
+    char command[300];
+    librdf_uri* datatype_uri;
+    librdf_statement* second;
+    int found=0;
+    int i;
+
+    /* The server cannot add the second URI on another connection while a
+     * transaction that added the others is open */
+    for(i=0; i < 3; i++)
+      sprintf(near_uri[i], "http://example.org/near/%ld/%c", (long)time(NULL),
+              'a' + i);
+    sprintf(command, "insert into graph <%s> { <aa> <typed> \"value\"^^<%s> }",
+            context, near_uri[1]);
+    subject=librdf_new_node_from_uri_string(world, (const unsigned char*)"aa");
+    predicate=librdf_new_node_from_uri_string(world, (const unsigned char*)near_uri[0]);
+    object=librdf_new_node_from_uri_string(world, (const unsigned char*)near_uri[2]);
+    second=librdf_new_statement_from_nodes(world, subject, predicate, object);
+    datatype_uri=librdf_new_uri(world, (const unsigned char*)near_uri[1]);
+    subject=librdf_new_node_from_uri_string(world, (const unsigned char*)"aa");
+    predicate=librdf_new_node_from_uri_string(world, (const unsigned char*)"typed");
+    object=librdf_new_node_from_typed_literal(world, (const unsigned char*)"value",
+                                              NULL, datatype_uri);
+    statement=librdf_new_statement_from_nodes(world, subject, predicate, object);
+    librdf_free_uri(datatype_uri);
+
+    rc=librdf_model_transaction_start(model);
+    if(!rc) {
+      rc=librdf_model_context_add_statement(model, context_node, second);
+      rc |= librdf_model_context_add_statement(model, context_node, statement);
+      rc |= librdf_model_transaction_rollback(model);
+    }
+
+    /* Another client would store it like this query, without librdf's help */
+    query=rc ? NULL : librdf_new_query(world, "vsparql", NULL,
+                                       (const unsigned char*)command, NULL);
+    results=query ? librdf_model_query_execute(model, query) : NULL;
+    if(results)
+      librdf_free_query_results(results);
+    else
+      rc=1;
+    if(query)
+      librdf_free_query(query);
+    query=NULL;
+
+    stream=rc ? NULL : librdf_model_context_as_stream(model, context_node);
+    if(!stream)
+      rc=1;
+    while(!rc && !librdf_stream_end(stream)) {
+      if(librdf_statement_equals(librdf_stream_get_object(stream), statement))
+        found++;
+      librdf_stream_next(stream);
+    }
+    if(stream)
+      librdf_free_stream(stream);
+    rc |= librdf_model_context_remove_statement(model, context_node, statement);
+
+    if(rc)
+      endTest(0, " failed to store or read the literal\n");
+    else if(found != 1)
+      endTest(0, " the literal lost its datatype\n");
+    else
+      endTest(1, " the literal kept its datatype\n");
+
+    librdf_free_statement(second);
+    librdf_free_statement(statement);
+  }
+
+
+  /***** Test 28 *****/
+  startTest(28, " Search for a datatype that the server does not accept \n");
+  {
+    char datatype[100];
+    char command[300];
+    librdf_statement* literals[3];
+    int found=0;
+    int i;
+
+    /* This must not change what the server knows about other datatypes, or
+     * keep a new one from surviving a rollback of the same transaction */
+    sprintf(datatype, "http://example.org/after/%ld", (long)time(NULL));
+    sprintf(command, "insert into graph <%s> { <aa> <typed> \"value\"^^<%s> }",
+            context, datatype);
+    for(i=0; i < 3; i++) {
+      const char* names[3]={ "nodeID://unknown", datatype,
+                             "http://www.w3.org/2001/XMLSchema#string" };
+      librdf_uri* datatype_uri=librdf_new_uri(world, (const unsigned char*)names[i]);
+      subject=librdf_new_node_from_uri_string(world, (const unsigned char*)"aa");
+      predicate=librdf_new_node_from_uri_string(world, (const unsigned char*)"typed");
+      object=librdf_new_node_from_typed_literal(world, (const unsigned char*)"value",
+                                                NULL, datatype_uri);
+      literals[i]=librdf_new_statement_from_nodes(world, subject, predicate, object);
+      librdf_free_uri(datatype_uri);
+    }
+
+    rc=librdf_model_transaction_start(model);
+    if(!rc) {
+      if(librdf_model_contains_statement(model, literals[0]) > 0)
+        rc=1;
+      rc |= librdf_model_context_add_statement(model, context_node, literals[1]);
+      rc |= librdf_model_transaction_rollback(model);
+    }
+
+    /* Another client would store it like this query, without librdf's help */
+    query=rc ? NULL : librdf_new_query(world, "vsparql", NULL,
+                                       (const unsigned char*)command, NULL);
+    results=query ? librdf_model_query_execute(model, query) : NULL;
+    if(results)
+      librdf_free_query_results(results);
+    else
+      rc=1;
+    if(query)
+      librdf_free_query(query);
+    query=NULL;
+    if(!rc)
+      rc=librdf_model_context_add_statement(model, context_node, literals[2]);
+
+    stream=rc ? NULL : librdf_model_context_as_stream(model, context_node);
+    if(!stream)
+      rc=1;
+    while(!rc && !librdf_stream_end(stream)) {
+      librdf_statement* stmt=librdf_stream_get_object(stream);
+      if(librdf_statement_equals(stmt, literals[1]) ||
+         librdf_statement_equals(stmt, literals[2]))
+        found++;
+      librdf_stream_next(stream);
+    }
+    if(stream)
+      librdf_free_stream(stream);
+    rc |= librdf_model_context_remove_statement(model, context_node, literals[1]);
+    rc |= librdf_model_context_remove_statement(model, context_node, literals[2]);
+
+    if(rc)
+      endTest(0, " failed to store or read the literals\n");
+    else if(found != 2)
+      endTest(0, " %d of 2 other literals have their datatype\n", found);
+    else
+      endTest(1, " both other literals have their datatype\n");
+
+    for(i=0; i < 3; i++)
+      librdf_free_statement(literals[i]);
+  }
+
 
 
 cleanup:

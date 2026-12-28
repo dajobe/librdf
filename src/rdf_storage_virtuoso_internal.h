@@ -50,6 +50,9 @@ struct librdf_storage_virtuoso_connection_s {
   int broken;
   /* Non-0 if its users can go on, but it must be closed after the last one */
   int retired;
+  /* Non-0 if its errors are not logged, as there is another way to go on.
+   * If this is 1, those that end the connection or its transaction are. */
+  int quiet;
   /* Non-0 while a user of the connection has its statement, hstmt */
   int statement_used;
 
@@ -142,6 +145,16 @@ typedef struct {
 
   librdf_hash* h_lang;
   librdf_hash* h_type;
+
+  /* Datatypes and languages of literals that the database has.  Emptied by
+   * a rollback, which can remove them from it. */
+  librdf_hash* h_registered;
+  /* New ones that could not be committed, and since when, or 0.  Do not try
+   * those again until some time after that, or until a transaction starts or
+   * ends.  If register_blocked is set, do not try any other either. */
+  librdf_hash* h_unregistered;
+  time_t register_failed;
+  int register_blocked;
 
   librdf_world *world;
 

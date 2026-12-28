@@ -42,6 +42,9 @@
 #ifdef HAVE_STDLIB_H
 #include <stdlib.h>
 #endif
+#ifdef HAVE_TIME_H
+#include <time.h>
+#endif
 #include <sys/types.h>
 
 #include <redland.h>
@@ -103,7 +106,10 @@ static int librdf_storage_virtuoso_transaction_rollback(librdf_storage* storage)
 static void* librdf_storage_virtuoso_transaction_get_handle(librdf_storage* storage);
 
 static int librdf_storage_virtuoso_context_add_statement_helper(librdf_storage* storage, librdf_node* context_node, librdf_statement* statement);
+static void librdf_storage_virtuoso_retry_literal_types(librdf_storage_virtuoso_instance* context);
+static int librdf_storage_virtuoso_register_literal_type(librdf_storage* storage, librdf_storage_virtuoso_connection *handle, librdf_node* node);
 static void librdf_storage_virtuoso_release_handle(librdf_storage* storage, librdf_storage_virtuoso_connection *handle);
+static int librdf_storage_virtuoso_set_autocommit(librdf_storage* storage, librdf_storage_virtuoso_connection *handle, SQLUINTEGER mode);
 
 #ifdef MODULAR_LIBRDF
 void librdf_storage_module_register_factory(librdf_world *world);
@@ -130,6 +136,7 @@ librdf_virtuoso_odbc_errors(const char *where, librdf_world *world,
   for(rec = 1; ; rec++) {
     const char *msg = (const char*)buf;
     const char *code = (const char*)state;
+    int ended = connection->broken;
     rc = SQLGetDiagRec(type, h, rec, state, NULL, buf, sizeof(buf), NULL);
     if(!SQL_SUCCEEDED(rc))
       break;
@@ -152,7 +159,7 @@ librdf_virtuoso_odbc_errors(const char *where, librdf_world *world,
        (!strcmp(code, "42000") && !strncmp(msg, "RPERM:", 6)) ||
        ((!strcmp(code, "S1T00") || !strcmp(code, "HYT00")) &&
         (!strncmp(msg, "SR171:", 6) || !strncmp(msg, "SR325:", 6))))
-      connection->transaction_aborted = 1;
+      connection->transaction_aborted = ended = 1;
 
     /* ODBC 40003 means the connection failed.  Virtuoso also uses it
      * with SR173 for a transaction aborted by an out-of-disk error. */
@@ -161,13 +168,15 @@ librdf_virtuoso_odbc_errors(const char *where, librdf_world *world,
        !strcmp(code, "08007") || !strcmp(code, "08003") || !strcmp(code, "25S01") ||
        !strcmp(code, "HY117") || !strcmp(code, "HYT01") ||
        !strncmp(msg, "CL066:", 6))
-      connection->broken = 1;
+      connection->broken = ended = 1;
 
-    librdf_log(world, 0, LIBRDF_LOG_ERROR, facility, NULL,
-               "Virtuoso %s failed [%s] %s", where, state, buf);
+    if(!connection->quiet || (connection->quiet == 1 && ended))
+      librdf_log(world, 0, LIBRDF_LOG_ERROR, facility, NULL,
+                 "Virtuoso %s failed [%s] %s", where, state, buf);
   }
 
-  if(rec == 1)
+  if(rec == 1 && (!connection->quiet ||
+                  (connection->quiet == 1 && connection->broken)))
     librdf_log(world, 0, LIBRDF_LOG_ERROR, facility, NULL,
                "Virtuoso %s failed without a reason", where);
 }
@@ -291,6 +300,53 @@ vGetDataINT(librdf_world *world, librdf_storage_virtuoso_connection *handle,
 
 
 /*
+ * librdf_storage_virtuoso_relax_isolation:
+ * @handle: connection handle
+ *
+ * INTERNAL - Set read committed isolation if a stricter level is set
+ *
+ * Use this to read the tables of datatypes and languages.  At a stricter
+ * level, such as the default in version 6, a transaction keeps a lock on the
+ * rows that it reads.  Then no other connection can add a name next to one
+ * of them until the transaction ends.
+ *
+ * Return value: level for librdf_storage_virtuoso_restore_isolation()
+ **/
+static SQLULEN
+librdf_storage_virtuoso_relax_isolation(librdf_storage_virtuoso_connection *handle)
+{
+  /* Virtuoso's driver writes a SQLULEN */
+  SQLULEN isolation = 0;
+
+  if(!SQL_SUCCEEDED(SQLGetConnectAttr(handle->hdbc, SQL_ATTR_TXN_ISOLATION,
+                                      &isolation, SQL_IS_UINTEGER, NULL)) ||
+     isolation <= SQL_TXN_READ_COMMITTED ||
+     !SQL_SUCCEEDED(SQLSetConnectAttr(handle->hdbc, SQL_ATTR_TXN_ISOLATION,
+                                      (SQLPOINTER)SQL_TXN_READ_COMMITTED,
+                                      SQL_IS_UINTEGER)))
+    return 0;
+
+  return isolation;
+}
+
+
+static void
+librdf_storage_virtuoso_restore_isolation(librdf_world *world,
+                                          librdf_storage_virtuoso_connection *handle,
+                                          SQLULEN isolation)
+{
+  if(isolation &&
+     !SQL_SUCCEEDED(SQLSetConnectAttr(handle->hdbc, SQL_ATTR_TXN_ISOLATION,
+                                      (SQLPOINTER)isolation, SQL_IS_UINTEGER))) {
+    librdf_virtuoso_odbc_errors("SQLSetConnectAttr(SQL_ATTR_TXN_ISOLATION)",
+                                world, handle, SQL_HANDLE_DBC,
+                                LIBRDF_FROM_STORAGE);
+    LIBRDF_VIRTUOSO_CONNECTION_OF(handle)->broken = 1;
+  }
+}
+
+
+/*
  * rdf_lang2string:
  * @world: redland world
  * @handle: virtoso storage connection handle
@@ -308,6 +364,7 @@ rdf_lang2string(librdf_world *world,
   char query[]="select RL_ID from DB.DBA.RDF_LANGUAGE where RL_TWOBYTE=?";
   int rc;
   HSTMT hstmt;
+  SQLULEN isolation = 0;
   SQLLEN m_ind = 0;
 
   librdf_hash_datum hd_key, hd_value;
@@ -344,6 +401,7 @@ rdf_lang2string(librdf_world *world,
     goto end;
   }
 
+  isolation = librdf_storage_virtuoso_relax_isolation(handle);
   rc = SQLExecDirect(handle->hstmt,(UCHAR *) query, SQL_NTS);
   if(!SQL_SUCCEEDED(rc)) {
     rdf_virtuoso_ODBC_Errors("SQLExecDirect()", world, handle);
@@ -366,6 +424,7 @@ rdf_lang2string(librdf_world *world,
 end:
   SQLCloseCursor(handle->hstmt);
   SQLFreeHandle(SQL_HANDLE_STMT, handle->hstmt);
+  librdf_storage_virtuoso_restore_isolation(world, handle, isolation);
   handle->hstmt = hstmt;
 
   return val;
@@ -390,6 +449,7 @@ rdf_type2string(librdf_world *world,
   char query[] = "select RDT_QNAME from DB.DBA.RDF_DATATYPE where RDT_TWOBYTE=?";
   int rc;
   HSTMT hstmt;
+  SQLULEN isolation = 0;
   SQLLEN m_ind = 0;
 
   librdf_hash_datum hd_key, hd_value;
@@ -426,6 +486,7 @@ rdf_type2string(librdf_world *world,
     goto end;
   }
 
+  isolation = librdf_storage_virtuoso_relax_isolation(handle);
   rc = SQLExecDirect(handle->hstmt,(UCHAR *) query, SQL_NTS);
   if(!SQL_SUCCEEDED(rc)) {
     rdf_virtuoso_ODBC_Errors("SQLExecDirect()", world, handle);
@@ -448,6 +509,7 @@ rdf_type2string(librdf_world *world,
 end:
   SQLCloseCursor(handle->hstmt);
   SQLFreeHandle(SQL_HANDLE_STMT, handle->hstmt);
+  librdf_storage_virtuoso_restore_isolation(world, handle, isolation);
   handle->hstmt = hstmt;
 
   return val;
@@ -1041,6 +1103,7 @@ librdf_storage_virtuoso_close_connection(librdf_storage* storage,
   connection->transaction_aborted = 0;
   connection->broken = 0;
   connection->retired = 0;
+  connection->quiet = 0;
   connection->statement_used = 0;
   connection->status = VIRTUOSO_CONNECTION_CLOSED;
 }
@@ -1154,18 +1217,18 @@ librdf_storage_virtuoso_get_transaction_handle(librdf_storage* storage,
 
 
 /*
- * librdf_storage_virtuoso_get_handle:
+ * librdf_storage_virtuoso_get_pool_handle:
  * @storage: the storage
  *
- * INTERNAL - get a connection handle to the Virtuoso server
+ * INTERNAL - get a connection that is not in use, even in a transaction
  *
  * This attempts to reuses any existing available pooled connection
  * otherwise creates a new connection to the server.
  *
- * Return value: Non-zero on succes.
+ * Return value: handle or NULL on failure
  **/
-librdf_storage_virtuoso_connection *
-librdf_storage_virtuoso_get_handle(librdf_storage* storage)
+static librdf_storage_virtuoso_connection *
+librdf_storage_virtuoso_get_pool_handle(librdf_storage* storage)
 {
   librdf_storage_virtuoso_instance* context;
   librdf_storage_virtuoso_connection* connection= NULL;
@@ -1178,10 +1241,6 @@ librdf_storage_virtuoso_get_handle(librdf_storage* storage)
 #ifdef VIRTUOSO_STORAGE_DEBUG
   fprintf(stderr, "librdf_storage_virtuoso_connection \n");
 #endif
-  if(context->transaction_handle)
-    return librdf_storage_virtuoso_get_transaction_handle(storage,
-                                                          context->transaction_handle);
-
   /* Look for an open connection handle to return */
   for(i = 0; i < context->connections_count; i++) {
     if(context->connections[i]->broken && !context->connections[i]->usage)
@@ -1305,6 +1364,29 @@ end:
   librdf_storage_virtuoso_close_connection(storage, connection);
 
   return NULL;
+}
+
+
+/*
+ * librdf_storage_virtuoso_get_handle:
+ * @storage: the storage
+ *
+ * INTERNAL - get a connection handle to the Virtuoso server
+ *
+ * Return value: handle or NULL on failure
+ **/
+librdf_storage_virtuoso_connection *
+librdf_storage_virtuoso_get_handle(librdf_storage* storage)
+{
+  librdf_storage_virtuoso_instance* context;
+
+  context = (librdf_storage_virtuoso_instance*)storage->instance;
+
+  if(context->transaction_handle)
+    return librdf_storage_virtuoso_get_transaction_handle(storage,
+                                                          context->transaction_handle);
+
+  return librdf_storage_virtuoso_get_pool_handle(storage);
 }
 
 
@@ -1589,6 +1671,11 @@ librdf_storage_virtuoso_terminate(librdf_storage* storage)
     librdf_free_hash(context->h_type);
     context->h_type = NULL;
   }
+  if(context->h_registered) {
+    librdf_free_hash(context->h_registered);
+    context->h_registered = NULL;
+  }
+  librdf_storage_virtuoso_retry_literal_types(context);
 }
 
 
@@ -2108,6 +2195,11 @@ librdf_storage_virtuoso_context_add_statement_helper(librdf_storage* storage,
     goto end;
   }
 
+  if(librdf_storage_virtuoso_register_literal_type(storage, handle, nobject)) {
+    ret = 1;
+    goto end;
+  }
+
   rc = BindCtxt(storage, handle, 1, ctxt_node, &ind);
   if(rc) {
     ret = 1;
@@ -2254,6 +2346,10 @@ librdf_storage_virtuoso_context_contains_statement(librdf_storage* storage,
     goto end;
   }
 
+  if(librdf_storage_virtuoso_register_literal_type(storage, handle,
+                                                   librdf_statement_get_object(statement)))
+    goto end;
+
   query = LIBRDF_MALLOC(char*, strlen(find_statement)+ strlen(ctxt_node)+ strlen(subject) + strlen(predicate) + strlen(object) + 1);
   if(!query) {
     ret = 0;
@@ -2308,7 +2404,7 @@ end:
  * @storage: the storage
  * @handle: connection handle
  * @statement: statement to execute
- * @name: name of a graph
+ * @name: name of a graph, datatype or language
  * @parameters: number of parameters in @statement, all of which are the name
  * @count: pointer to store the count that @statement returns, or NULL for a change
  *
@@ -2445,6 +2541,593 @@ librdf_storage_virtuoso_get_version(librdf_storage* storage,
                                 handle, SQL_HANDLE_DBC, LIBRDF_FROM_STORAGE);
     return 1;
   }
+  return 0;
+}
+
+
+/*
+ * Virtuoso gives each datatype and language a number, when any statement
+ * first uses it, even a search.  It stores that in a table and also in
+ * memory, which all clients share.  A rollback removes it only from the
+ * table.  Then all literals that any client adds with it get a number
+ * without a name, and so lose their datatype or language.
+ *
+ * So a new one is added in a statement that the server commits at once,
+ * before the statement that needs it.  If a transaction is open, that takes
+ * a second connection.  The name stays if the transaction is rolled back,
+ * just as Virtuoso keeps a new URI.
+ *
+ * If the memory has a number that the table does not, put that one in the
+ * table.  This also repairs the literals that already have it.  Never
+ * remove it from the memory to get another.  The memory is the only place
+ * where the server looks for the name when it writes N-Triples or Turtle,
+ * and it can crash if the name is not there.  Another client can also be
+ * about to commit it.  Locking does not prevent that: even at serializable
+ * isolation, the server can fail to lock a row that does not exist while
+ * other clients add rows near it.
+ *
+ * Do not use a SELECT from these tables here.  When several clients compile
+ * one while the table grows, the optimizer of version 7 can free its
+ * statistics twice and crash the server.  The functions of the server that
+ * read the tables are compiled already, and it does not optimize an INSERT
+ * of values.
+ *
+ * The memory has room for a limited number of names, in version 6 for only
+ * 255 languages and 1000 datatypes.  So the table can have a name that the
+ * memory does not.  The server then finds it when it stores a literal, but
+ * does not put it back in the memory.
+ *
+ * Never put a number in the memory without checking that the table has this
+ * name for it.  For a URI that the server does not accept, its functions use
+ * the number for no datatype, and give that the name xsd:string.  After about
+ * 32500 datatypes or languages, version 7 stores all new ones as the same
+ * placeholder, without reporting it.  Nothing here can prevent that.
+ *
+ * Compare the names of datatypes with equ().  In version 7, a URI from
+ * id_to_iri() and the same string from a table are not = each other.  Also,
+ * id_to_iri() can return local: for the server's own host, but only in a
+ * statement of a client.  The functions of the server have the host there.
+ *
+ * Version 7 has the fixed number 256 for geometries and does not allow it in
+ * an RDF box without one.  It cannot be lost.
+ *
+ * If the table has another number than the memory, both stay as they are.
+ * The server only changes the number in the memory after it has added the
+ * row, so that needs someone to change the table.
+ *
+ * The server takes new numbers from a sequence.  It logs each new value of
+ * that only in the transaction that used it.  So if one that is rolled back
+ * is then committed here, log the sequence again.  Otherwise, the server
+ * gives out the same number again after a crash, and that fails.  Never make
+ * it more than 32512.  The server checks for just that value to find that
+ * there are no more numbers, and version 7 can crash if it uses one.
+ *
+ * Do not use INSERT SOFT for these tables.  If several of them wait for a
+ * row that is then rolled back, version 7 lets all of them succeed.  That
+ * leaves one row with the name but the numbers of all in the other index.
+ *
+ * The transaction that a second connection waits for can be one that this
+ * thread has to end, which the server cannot know.  So it only waits for a
+ * limited time.  The statement that needs the name can still wait without a
+ * limit for another client, as it can for a new URI.
+ *
+ * Do not use iri_to_id(?) in a SELECT to add the URI of a datatype.
+ * Version 7 does remove a URI that was added that way if the transaction is
+ * rolled back, and others can have used its ID.  What they stored with it
+ * is then broken.  iri_to_id_nosignal(?) is safe, and so is
+ * iri_to_id(?, 0), which adds nothing.
+ *
+ * To add a URI, the server waits for all other transactions that have added
+ * one next to it in the index, such as another in the same namespace.  So
+ * add the URI of the datatype on the connection that needs it, before
+ * anything else.  The second connection would wait for that one.
+ */
+typedef enum {
+  /* Check that the table has it with the number in the memory.  This fails
+   * if not.  It stores both in the memory again, so that the server can also
+   * find the name for the number there. */
+  VIRTUOSO_LITERAL_TYPE_LOOKUP,
+  /* Add it to the table and the memory, if neither has it */
+  VIRTUOSO_LITERAL_TYPE_ADD,
+  /* Put the number and name that the table has in the memory.  This fails if
+   * the memory has a number that the table does not.  It does the same as
+   * ADD first, so use the same connection. */
+  VIRTUOSO_LITERAL_TYPE_LOAD,
+  /* Add it to the table with the number in the memory, after waiting for
+   * any transaction that is adding it.  This fails if there is no number,
+   * or if the table has it by then. */
+  VIRTUOSO_LITERAL_TYPE_KEEP,
+  /* Log the sequence, so that no other can get the number in the memory */
+  VIRTUOSO_LITERAL_TYPE_RESERVE
+} librdf_storage_virtuoso_literal_type_action;
+
+/* The URI of a datatype as the functions of the server store it */
+#define VIRTUOSO_DATATYPE_NAME "uriqa_dynamic_local_replace(id_to_iri(iri_to_id(\?, 0)))"
+
+/* The number of a datatype or language in the memory, or 0 */
+#define VIRTUOSO_DATATYPE_CACHED "rdf_cache_id('t', " VIRTUOSO_DATATYPE_NAME ")"
+#define VIRTUOSO_LANGUAGE_CACHED "rdf_cache_id('l', lower(\?))"
+
+/* Its number from the memory, or else from the table, or else a new one */
+#define VIRTUOSO_DATATYPE_NUMBER "DB.DBA.RDF_TWOBYTE_OF_DATATYPE(iri_to_id_nosignal(\?))"
+#define VIRTUOSO_LANGUAGE_NUMBER "DB.DBA.RDF_TWOBYTE_OF_LANGUAGE(\?)"
+
+/* Store a number, which is one of the above, in the memory if the table has
+ * it with that name.  This fails otherwise, as the name is then NULL. */
+#define VIRTUOSO_DATATYPE_STORE(number) \
+  "select rdf_cache_id('t', case when " number " = 256 or " \
+  "equ(cast(DB.DBA.RDF_DATATYPE_IRI_OF_LONG(rdf_box('', " \
+  "either(equ(" number ", 256), 257, " number "), 257, 0, 1)) as varchar), " \
+  "cast(" VIRTUOSO_DATATYPE_NAME " as varchar)) = 1 " \
+  "then " VIRTUOSO_DATATYPE_NAME " end, " number ")"
+#define VIRTUOSO_LANGUAGE_STORE(number) \
+  "select rdf_cache_id('l', case when " \
+  "DB.DBA.RDF_LANGUAGE_OF_LONG(rdf_box('', 257, " number ", 0, 1)) = " \
+  "lower(\?) then lower(\?) end, " number ")"
+
+/* Seconds that a second connection waits for other transactions.  The server
+ * looks for statements that exceed this every two seconds. */
+#define VIRTUOSO_LITERAL_TYPE_TIMEOUT 2
+
+/* Seconds after a failure until the next try */
+#define VIRTUOSO_LITERAL_TYPE_RETRY 60
+
+/* Times to try if other clients add the same name, which can deadlock, or if
+ * the memory drops it before it is in the table */
+#define VIRTUOSO_LITERAL_TYPE_TRIES 5
+
+/* An attribute of statements that only Virtuoso's driver has, SQL_TXN_TIMEOUT
+ * in its virtext.h.  The server itself ends the statement and its locks.
+ * With SQL_ATTR_QUERY_TIMEOUT the client stops waiting.  Its next call for
+ * the statement asks the server to end that, and can then wait forever. */
+#define VIRTUOSO_ATTR_TXN_TIMEOUT 5000
+
+
+/*
+ * librdf_storage_virtuoso_literal_type_execute:
+ * @storage: the storage
+ * @handle: connection handle
+ * @action: what to do
+ * @is_language: non-0 for a language, 0 for a datatype
+ * @name: the language or the URI of the datatype
+ *
+ * INTERNAL - Read or change where Virtuoso has the number of a datatype or language
+ *
+ * There is another way to go on if LOOKUP, ADD or LOAD fails, so that is
+ * logged only if a lookup finds that the transaction or the connection has
+ * ended.
+ *
+ * Return value: non-zero on failure
+ **/
+static int
+librdf_storage_virtuoso_literal_type_execute(librdf_storage* storage,
+                                             librdf_storage_virtuoso_connection *handle,
+                                             librdf_storage_virtuoso_literal_type_action action,
+                                             int is_language, const char *name)
+{
+  static const struct {
+    const char *statement;
+    int parameters;
+  } actions[2][5] = {
+    {
+      { VIRTUOSO_DATATYPE_STORE(VIRTUOSO_DATATYPE_CACHED), 6 },
+      { "select " VIRTUOSO_DATATYPE_NUMBER, 1 },
+      { VIRTUOSO_DATATYPE_STORE(VIRTUOSO_DATATYPE_NUMBER), 6 },
+      { "insert into DB.DBA.RDF_DATATYPE (RDT_IID, RDT_TWOBYTE, RDT_QNAME) values (iri_to_id(\?, 0), nullif(" VIRTUOSO_DATATYPE_CACHED ", 0), " VIRTUOSO_DATATYPE_NAME ")", 3 },
+      { "select sequence_set('RDF_DATATYPE_TWOBYTE', __min(" VIRTUOSO_DATATYPE_CACHED " + 1, 32512), 1)", 1 }
+    }, {
+      { VIRTUOSO_LANGUAGE_STORE(VIRTUOSO_LANGUAGE_CACHED), 4 },
+      { "select " VIRTUOSO_LANGUAGE_NUMBER, 1 },
+      { VIRTUOSO_LANGUAGE_STORE(VIRTUOSO_LANGUAGE_NUMBER), 4 },
+      { "insert into DB.DBA.RDF_LANGUAGE (RL_ID, RL_TWOBYTE) values (lower(\?), nullif(" VIRTUOSO_LANGUAGE_CACHED ", 0))", 2 },
+      { "select sequence_set('RDF_LANGUAGE_TWOBYTE', __min(" VIRTUOSO_LANGUAGE_CACHED " + 1, 32512), 1)", 1 }
+    }
+  };
+  librdf_storage_virtuoso_connection *connection;
+  int quiet;
+  SQLULEN isolation = 0;
+  int ret;
+
+  connection = LIBRDF_VIRTUOSO_CONNECTION_OF(handle);
+  quiet = connection->quiet;
+  if(!quiet && action == VIRTUOSO_LITERAL_TYPE_LOOKUP)
+    connection->quiet = 1;
+  else if(action == VIRTUOSO_LITERAL_TYPE_ADD ||
+          action == VIRTUOSO_LITERAL_TYPE_LOAD)
+    connection->quiet = 2;
+
+  if(action == VIRTUOSO_LITERAL_TYPE_LOOKUP ||
+     action == VIRTUOSO_LITERAL_TYPE_LOAD)
+    isolation = librdf_storage_virtuoso_relax_isolation(handle);
+
+  ret = librdf_storage_virtuoso_name_execute(storage, handle,
+                                             actions[is_language ? 1 : 0][action].statement,
+                                             name,
+                                             actions[is_language ? 1 : 0][action].parameters,
+                                             NULL);
+
+  librdf_storage_virtuoso_restore_isolation(storage->world, handle, isolation);
+  connection->quiet = quiet;
+
+  return ret;
+}
+
+
+/*
+ * librdf_storage_virtuoso_connection_ended:
+ * @storage: the storage
+ * @handle: connection handle
+ *
+ * INTERNAL - Check if a connection or its open transaction has ended
+ *
+ * Return value: non-zero if so
+ **/
+static int
+librdf_storage_virtuoso_connection_ended(librdf_storage* storage,
+                                         librdf_storage_virtuoso_connection *handle)
+{
+  librdf_storage_virtuoso_instance* context;
+  librdf_storage_virtuoso_connection *connection;
+
+  context = (librdf_storage_virtuoso_instance*)storage->instance;
+  connection = LIBRDF_VIRTUOSO_CONNECTION_OF(handle);
+
+  return connection->broken ||
+         (context->transaction_handle && connection->transaction_aborted);
+}
+
+
+/*
+ * librdf_storage_virtuoso_get_literal_type_handle:
+ * @storage: the storage
+ *
+ * INTERNAL - Get a second connection to commit a datatype or language with
+ *
+ * Return value: connection handle to release after use, or NULL on failure
+ **/
+static librdf_storage_virtuoso_connection*
+librdf_storage_virtuoso_get_literal_type_handle(librdf_storage* storage)
+{
+  librdf_storage_virtuoso_connection *second;
+
+  second = librdf_storage_virtuoso_get_pool_handle(storage);
+  if(!second)
+    return NULL;
+
+  /* Close it afterwards, rather than change its settings back */
+  second->retired = 1;
+
+  if(!SQL_SUCCEEDED(SQLSetStmtAttr(second->hstmt, VIRTUOSO_ATTR_TXN_TIMEOUT,
+                                   (SQLPOINTER)VIRTUOSO_LITERAL_TYPE_TIMEOUT,
+                                   SQL_IS_UINTEGER))) {
+    rdf_virtuoso_ODBC_Errors("SQLSetStmtAttr(SQL_TXN_TIMEOUT)", storage->world,
+                             second);
+    librdf_storage_virtuoso_release_handle(storage, second);
+    return NULL;
+  }
+
+  /* There is another way to go on if it fails */
+  second->quiet = 2;
+  second->transaction_aborted = 0;
+
+  return second;
+}
+
+
+/*
+ * librdf_storage_virtuoso_keep_literal_type:
+ * @storage: the storage
+ * @second: handle from librdf_storage_virtuoso_get_literal_type_handle()
+ * @is_language: non-0 for a language, 0 for a datatype
+ * @name: the language or the URI of the datatype
+ *
+ * INTERNAL - Commit a datatype or language with the number in the memory
+ *
+ * Another client can change that number while this waits to add the row, but
+ * not after that, as it first has to add the row itself.
+ *
+ * Return value: non-zero on failure
+ **/
+static int
+librdf_storage_virtuoso_keep_literal_type(librdf_storage* storage,
+                                          librdf_storage_virtuoso_connection *second,
+                                          int is_language, const char *name)
+{
+  int failed;
+
+  if(librdf_storage_virtuoso_set_autocommit(storage, second, SQL_AUTOCOMMIT_OFF)) {
+    second->broken = 1;
+    return 1;
+  }
+
+  failed = librdf_storage_virtuoso_literal_type_execute(storage, second,
+                                                        VIRTUOSO_LITERAL_TYPE_KEEP,
+                                                        is_language, name);
+  if(!failed) {
+    /* An administrator can forbid this, and it matters only after a crash */
+    librdf_storage_virtuoso_literal_type_execute(storage, second,
+                                                 VIRTUOSO_LITERAL_TYPE_RESERVE,
+                                                 is_language, name);
+    failed = librdf_storage_virtuoso_literal_type_execute(storage, second,
+                                                          VIRTUOSO_LITERAL_TYPE_LOOKUP,
+                                                          is_language, name);
+  }
+
+  if(!SQL_SUCCEEDED(SQLEndTran(SQL_HANDLE_DBC, second->hdbc,
+                               failed ? SQL_ROLLBACK : SQL_COMMIT))) {
+    second->broken = 1;
+    return 1;
+  }
+  if(librdf_storage_virtuoso_set_autocommit(storage, second, SQL_AUTOCOMMIT_ON))
+    second->broken = 1;
+
+  return failed;
+}
+
+
+/*
+ * librdf_storage_virtuoso_commit_literal_type:
+ * @storage: the storage
+ * @handle: handle of the connection that needs it
+ * @is_language: non-0 for a language, 0 for a datatype
+ * @name: the language or the URI of the datatype
+ *
+ * INTERNAL - Add and commit a datatype or language
+ *
+ * Without a transaction, the server commits it at once on @handle.  A second
+ * connection is then used only to repair what a rollback left.
+ *
+ * If this had to wait for another transaction, or could not use a second
+ * connection, no name is tried again for a while.  The next one would likely
+ * have the same problem.
+ *
+ * Return value: 0 if the table has it now, <0 if it does not and that is
+ * unlikely to change soon, >0 on other failures
+ **/
+static int
+librdf_storage_virtuoso_commit_literal_type(librdf_storage* storage,
+                                            librdf_storage_virtuoso_connection *handle,
+                                            int is_language, const char *name)
+{
+  librdf_storage_virtuoso_instance* context;
+  librdf_storage_virtuoso_connection *connection;
+  librdf_storage_virtuoso_connection *second = NULL;
+  time_t start;
+  int tries;
+  int found = 0;
+  int conflict = 0;
+  int blocked = 0;
+
+  context = (librdf_storage_virtuoso_instance*)storage->instance;
+  connection = LIBRDF_VIRTUOSO_CONNECTION_OF(handle);
+
+  if(librdf_storage_virtuoso_connection_ended(storage, handle))
+    return 1;
+
+  if(context->transaction_handle) {
+    if(!is_language &&
+       librdf_storage_virtuoso_name_execute(storage, handle,
+                                            "select iri_to_id_nosignal(\?)",
+                                            name, 1, NULL))
+      return 1;
+    second = librdf_storage_virtuoso_get_literal_type_handle(storage);
+    blocked = !second;
+  } else
+    connection->transaction_aborted = 0;
+
+  start = time(NULL);
+  for(tries = 0;
+      tries < VIRTUOSO_LITERAL_TYPE_TRIES && !found && !blocked;
+      tries++) {
+    int failed;
+
+    failed = librdf_storage_virtuoso_literal_type_execute(storage,
+                                                          second ? second : handle,
+                                                          VIRTUOSO_LITERAL_TYPE_ADD,
+                                                          is_language, name);
+
+    /* If that failed, another client can have added it */
+    found = !librdf_storage_virtuoso_literal_type_execute(storage, handle,
+                                                          VIRTUOSO_LITERAL_TYPE_LOOKUP,
+                                                          is_language, name);
+    if(librdf_storage_virtuoso_connection_ended(storage, handle))
+      break;
+
+    /* The table can have had it already, but not the memory */
+    if(!found && !failed)
+      found = !librdf_storage_virtuoso_literal_type_execute(storage,
+                                                            second ? second : handle,
+                                                            VIRTUOSO_LITERAL_TYPE_LOAD,
+                                                            is_language, name);
+
+    /* The memory had a number already, and the table does not have that */
+    if(!found && !failed) {
+      if(!second)
+        second = librdf_storage_virtuoso_get_literal_type_handle(storage);
+      /* If that fails, another client can have done the same first */
+      if(second)
+        found = !librdf_storage_virtuoso_keep_literal_type(storage, second,
+                                                           is_language, name) ||
+                !librdf_storage_virtuoso_literal_type_execute(storage, handle,
+                                                              VIRTUOSO_LITERAL_TYPE_LOOKUP,
+                                                              is_language, name);
+      else
+        blocked = 1;
+    }
+
+    /* The time alone does not show that this waited, as the network can be
+     * slow */
+    conflict = connection->transaction_aborted ||
+               (second && second->transaction_aborted);
+    if((conflict && time(NULL) - start >= VIRTUOSO_LITERAL_TYPE_TIMEOUT) ||
+       (second && second->broken))
+      blocked = 1;
+  }
+
+  if(second)
+    librdf_storage_virtuoso_release_handle(storage, second);
+
+  if(found)
+    return 0;
+
+  if(!librdf_storage_virtuoso_connection_ended(storage, handle)) {
+    librdf_log(storage->world, 0, LIBRDF_LOG_WARN, LIBRDF_FROM_STORAGE, NULL,
+               "Virtuoso could not commit the %s %s before its use, so literals can lose it",
+               is_language ? "language" : "datatype", name);
+    if(blocked) {
+      context->register_failed = time(NULL);
+      context->register_blocked = 1;
+    }
+  }
+
+  return (conflict || blocked) ? 1 : -1;
+}
+
+
+/*
+ * librdf_storage_virtuoso_new_literal_types:
+ * @storage: the storage
+ *
+ * INTERNAL - Create an empty hash for datatypes and languages
+ *
+ * Return value: new hash, or NULL on failure
+ **/
+static librdf_hash*
+librdf_storage_virtuoso_new_literal_types(librdf_storage* storage)
+{
+  librdf_hash* hash;
+
+  hash = librdf_new_hash(storage->world, NULL);
+  if(hash && librdf_hash_open(hash, NULL, 0, 1, 1, NULL)) {
+    librdf_free_hash(hash);
+    hash = NULL;
+  }
+
+  return hash;
+}
+
+
+/*
+ * librdf_storage_virtuoso_retry_literal_types:
+ * @context: the storage instance
+ *
+ * INTERNAL - Forget which datatypes and languages could not be committed
+ *
+ * Return value: None.
+ **/
+static void
+librdf_storage_virtuoso_retry_literal_types(librdf_storage_virtuoso_instance* context)
+{
+  if(context->h_unregistered) {
+    librdf_free_hash(context->h_unregistered);
+    context->h_unregistered = NULL;
+  }
+  context->register_failed = 0;
+  context->register_blocked = 0;
+}
+
+
+/*
+ * librdf_storage_virtuoso_register_literal_type:
+ * @storage: the storage
+ * @handle: connection handle
+ * @node: node that the next statement uses, or NULL
+ *
+ * INTERNAL - Make a new datatype or language of a literal safe to roll back
+ *
+ * This also corrects what an earlier rollback left, such as one of a query.
+ *
+ * It cannot always be committed first, such as when a query in the open
+ * transaction locked the table by adding another, or when the user may only
+ * read.  That is logged, but not a failure.  If the next statement stores the
+ * node, the server uses the number that another transaction is adding, or adds
+ * one in this transaction.  That is safe only if that transaction commits.
+ * If not, a later use repairs it.
+ *
+ * Return value: non-zero on failure
+ **/
+static int
+librdf_storage_virtuoso_register_literal_type(librdf_storage* storage,
+                                              librdf_storage_virtuoso_connection *handle,
+                                              librdf_node* node)
+{
+  librdf_storage_virtuoso_instance* context;
+  librdf_hash_datum key, value;
+  librdf_uri *datatype;
+  const char *name;
+  char version[32] = "";
+  int is_language;
+
+  if(!node || !librdf_node_is_literal(node))
+    return 0;
+
+  name = librdf_node_get_literal_value_language(node);
+  is_language = (name != NULL);
+  if(!name) {
+    datatype = librdf_node_get_literal_value_datatype_uri(node);
+    if(!datatype)
+      return 0;
+    name = (const char*)librdf_uri_as_string(datatype);
+  }
+
+  context = (librdf_storage_virtuoso_instance*)storage->instance;
+
+  if(!context->h_registered) {
+    context->h_registered = librdf_storage_virtuoso_new_literal_types(storage);
+    if(!context->h_registered)
+      return 1;
+  }
+
+  /* A relative URI can be the same as a language */
+  key.data = (void*)name;
+  key.size = strlen(name);
+  value.data = (void*)(is_language ? "l" : "t");
+  value.size = 1;
+  if(librdf_hash_exists(context->h_registered, &key, &value) > 0)
+    return 0;
+
+  /* Virtuoso 5 does not have rdf_cache_id(), and 6.0 does not have
+   * uriqa_dynamic_local_replace() */
+  if(librdf_storage_virtuoso_get_version(storage, handle, version, sizeof(version)))
+    return 1;
+  if(strcmp(version, "06.01") < 0)
+    return 0;
+
+  if(librdf_storage_virtuoso_literal_type_execute(storage, handle,
+                                                  VIRTUOSO_LITERAL_TYPE_LOOKUP,
+                                                  is_language, name)) {
+    time_t now = time(NULL);
+    int rc = 1;
+
+    if(context->register_failed &&
+       (now < context->register_failed ||
+        now - context->register_failed >= VIRTUOSO_LITERAL_TYPE_RETRY))
+      librdf_storage_virtuoso_retry_literal_types(context);
+
+    /* Do not wait or fail again for each literal */
+    if(!context->register_blocked &&
+       (!context->h_unregistered ||
+        librdf_hash_exists(context->h_unregistered, &key, &value) <= 0))
+      rc = librdf_storage_virtuoso_commit_literal_type(storage, handle,
+                                                       is_language, name);
+
+    if(librdf_storage_virtuoso_connection_ended(storage, handle))
+      return 1;
+
+    if(rc < 0) {
+      if(!context->h_unregistered)
+        context->h_unregistered = librdf_storage_virtuoso_new_literal_types(storage);
+      if(context->h_unregistered)
+        librdf_hash_put(context->h_unregistered, &key, &value);
+      if(!context->register_failed)
+        context->register_failed = now;
+    }
+    if(rc)
+      return 0;
+  }
+
+  librdf_hash_put(context->h_registered, &key, &value);
+
   return 0;
 }
 
@@ -2633,6 +3316,10 @@ librdf_storage_virtuoso_context_remove_statement(librdf_storage* storage,
     goto release;
   } else if(nsubject != NULL && npredicate != NULL && nobject != NULL &&
             ctxt_node != NULL) {
+    if(librdf_storage_virtuoso_register_literal_type(storage, handle, nobject)) {
+      ret = 1;
+      goto end;
+    }
     ind = SQL_NTS;
     rc = BindCtxt(storage, handle, 1, ctxt_node, &ind);
     if(rc) {
@@ -2678,6 +3365,10 @@ librdf_storage_virtuoso_context_remove_statement(librdf_storage* storage,
                             strlen(predicate)*2 + strlen(object)*2 +1);
 
     if(!query) {
+      ret = 1;
+      goto end;
+    }
+    if(librdf_storage_virtuoso_register_literal_type(storage, handle, nobject)) {
       ret = 1;
       goto end;
     }
@@ -2927,6 +3618,11 @@ librdf_storage_virtuoso_find_statements_in_context(librdf_storage* storage,
       object = NULL;
       LIBRDF_FREE(char*, (char*)s_object);
     }
+  }
+
+  if(librdf_storage_virtuoso_register_literal_type(storage, sos->handle, object)) {
+    librdf_storage_virtuoso_find_statements_in_context_finished((void*)sos);
+    goto end;
   }
 
   if(!subject)
@@ -3574,6 +4270,9 @@ librdf_storage_virtuoso_transaction_start(librdf_storage* storage)
   handle->transaction_aborted = 0;
   context->transaction_handle = handle;
 
+  /* A rollback of this one could lose what it does not try to commit */
+  librdf_storage_virtuoso_retry_literal_types(context);
+
   return 0;
 }
 
@@ -3624,6 +4323,7 @@ librdf_storage_virtuoso_transaction_end(librdf_storage* storage,
   if(!handle)
     return 1;
 
+  librdf_storage_virtuoso_retry_literal_types(context);
   context->transaction_handle = NULL;
 
   if(completion == SQL_COMMIT && (handle->transaction_aborted || handle->broken)) {
@@ -3652,10 +4352,15 @@ librdf_storage_virtuoso_transaction_end(librdf_storage* storage,
     }
   }
 
-  /* Virtuoso 7 keeps the compiled queries of a connection.  They can have
-   * the IDs of datatypes that the rollback removed, and then fail. */
-  if(ret || completion != SQL_COMMIT)
+  if(ret || completion != SQL_COMMIT) {
+    if(context->h_registered) {
+      librdf_free_hash(context->h_registered);
+      context->h_registered = NULL;
+    }
+    /* Virtuoso 7 keeps the compiled queries of a connection.  They can have
+     * the IDs of datatypes that the rollback removed, and then fail. */
     handle->retired = 1;
+  }
 
   /* Reset only after a successful end.  Reset failure cannot undo a commit. */
   if(!SQL_SUCCEEDED(rc))
