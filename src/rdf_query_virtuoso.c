@@ -86,41 +86,12 @@ static const char *strexpect(const char *keyword, const char *source)
 }
 
 
-static int
+static void
 rdf_virtuoso_ODBC_Errors(const char *where, librdf_world *world,
-                         librdf_storage_virtuoso_connection* handle)
+                         librdf_storage_virtuoso_connection *handle)
 {
-  SQLCHAR buf[512];
-  SQLCHAR sqlstate[15];
-
-  while(SQLError(handle->henv, handle->hdbc, handle->hstmt, sqlstate, NULL,
-                 buf, sizeof(buf), NULL) == SQL_SUCCESS) {
-#ifdef VIRTUOSO_STORAGE_DEBUG
-    fprintf(stderr, "%s ||%s, SQLSTATE=%s\n", where, buf, sqlstate);
-#endif
-    librdf_log(world, 0, LIBRDF_LOG_ERROR, LIBRDF_FROM_QUERY, NULL,
-               "Virtuoso %s failed [%s] %s", where, sqlstate, buf);
-  }
-
-  while(SQLError(handle->henv, handle->hdbc, SQL_NULL_HSTMT, sqlstate, NULL,
-                 buf, sizeof(buf), NULL) == SQL_SUCCESS) {
-#ifdef VIRTUOSO_STORAGE_DEBUG
-    fprintf(stderr, "%s ||%s, SQLSTATE=%s\n", where, buf, sqlstate);
-#endif
-    librdf_log(world, 0, LIBRDF_LOG_ERROR, LIBRDF_FROM_QUERY, NULL,
-               "Virtuoso %s failed [%s] %s", where, sqlstate, buf);
-  }
-
-  while(SQLError(handle->henv, SQL_NULL_HDBC, SQL_NULL_HSTMT, sqlstate, NULL,
-                 buf, sizeof(buf), NULL) == SQL_SUCCESS) {
-#ifdef VIRTUOSO_STORAGE_DEBUG
-    fprintf(stderr, "%s ||%s, SQLSTATE=%s\n", where, buf, sqlstate);
-#endif
-    librdf_log(world, 0, LIBRDF_LOG_ERROR, LIBRDF_FROM_QUERY, NULL,
-               "Virtuoso %s failed [%s] %s", where, sqlstate, buf);
-  }
-
-  return -1;
+  librdf_virtuoso_odbc_errors(where, world, handle, SQL_HANDLE_STMT,
+                              LIBRDF_FROM_QUERY);
 }
 
 

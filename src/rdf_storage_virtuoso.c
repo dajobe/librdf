@@ -102,7 +102,6 @@ static int librdf_storage_virtuoso_transaction_rollback(librdf_storage* storage)
 
 static void* librdf_storage_virtuoso_transaction_get_handle(librdf_storage* storage);
 
-static int rdf_virtuoso_ODBC_Errors(const char *where, librdf_world *world, librdf_storage_virtuoso_connection *handle);
 static int librdf_storage_virtuoso_context_add_statement_helper(librdf_storage* storage, librdf_node* context_node, librdf_statement* statement);
 static void librdf_storage_virtuoso_release_handle(librdf_storage* storage, librdf_storage_virtuoso_connection *handle);
 
@@ -114,41 +113,39 @@ void librdf_storage_module_register_factory(librdf_world *world);
 /*
  * Report any pending Virtuoso SQL errors to redland error logging mechanism
  */
-static int
-rdf_virtuoso_ODBC_Errors(const char *where, librdf_world *world,
-                         librdf_storage_virtuoso_connection* handle)
+void
+librdf_virtuoso_odbc_errors(const char *where, librdf_world *world,
+                            librdf_storage_virtuoso_connection *handle,
+                            SQLSMALLINT type, librdf_log_facility facility)
 {
-  SQLCHAR buf[512];
-  SQLCHAR sqlstate[15];
+  SQLCHAR buf[512], state[6];
+  SQLHANDLE h;
+  SQLSMALLINT rec;
+  SQLRETURN rc;
 
-  while(SQLError(handle->henv, handle->hdbc, handle->hstmt, sqlstate, NULL,
-                 buf, sizeof(buf), NULL) == SQL_SUCCESS) {
-#ifdef VIRTUOSO_STORAGE_DEBUG
-    fprintf(stderr, "%s ||%s, SQLSTATE=%s\n", where, buf, sqlstate);
-#endif
-    librdf_log(world, 0, LIBRDF_LOG_ERROR, LIBRDF_FROM_STORAGE, NULL,
-               "Virtuoso %s failed [%s] %s", where, sqlstate, buf);
+  h = type == SQL_HANDLE_STMT ? handle->hstmt :
+      type == SQL_HANDLE_DBC ? handle->hdbc : handle->henv;
+  for(rec = 1; ; rec++) {
+    rc = SQLGetDiagRec(type, h, rec, state, NULL, buf, sizeof(buf), NULL);
+    if(!SQL_SUCCEEDED(rc))
+      break;
+
+    librdf_log(world, 0, LIBRDF_LOG_ERROR, facility, NULL,
+               "Virtuoso %s failed [%s] %s", where, state, buf);
   }
 
-  while(SQLError(handle->henv, handle->hdbc, SQL_NULL_HSTMT, sqlstate, NULL,
-                 buf, sizeof(buf), NULL) == SQL_SUCCESS) {
-#ifdef VIRTUOSO_STORAGE_DEBUG
-    fprintf(stderr, "%s ||%s, SQLSTATE=%s\n", where, buf, sqlstate);
-#endif
-    librdf_log(world, 0, LIBRDF_LOG_ERROR, LIBRDF_FROM_STORAGE, NULL,
-               "Virtuoso %s failed [%s] %s", where, sqlstate, buf);
-  }
+  if(rec == 1)
+    librdf_log(world, 0, LIBRDF_LOG_ERROR, facility, NULL,
+               "Virtuoso %s failed without a reason", where);
+}
 
-  while(SQLError(handle->henv, SQL_NULL_HDBC, SQL_NULL_HSTMT, sqlstate, NULL,
-                 buf, sizeof(buf), NULL) == SQL_SUCCESS) {
-#ifdef VIRTUOSO_STORAGE_DEBUG
-    fprintf(stderr, "%s ||%s, SQLSTATE=%s\n", where, buf, sqlstate);
-#endif
-    librdf_log(world, 0, LIBRDF_LOG_ERROR, LIBRDF_FROM_STORAGE, NULL,
-               "Virtuoso %s failed [%s] %s", where, sqlstate, buf);
-  }
 
-  return -1;
+static void
+rdf_virtuoso_ODBC_Errors(const char *where, librdf_world *world,
+                         librdf_storage_virtuoso_connection *handle)
+{
+  librdf_virtuoso_odbc_errors(where, world, handle, SQL_HANDLE_STMT,
+                              LIBRDF_FROM_STORAGE);
 }
 
 
@@ -301,7 +298,8 @@ rdf_lang2string(librdf_world *world,
 
   rc = SQLAllocHandle(SQL_HANDLE_STMT, handle->hdbc, &handle->hstmt);
   if(!SQL_SUCCEEDED(rc)) {
-    rdf_virtuoso_ODBC_Errors("SQLAllocHandle(hstmt)", world, handle);
+    librdf_virtuoso_odbc_errors("SQLAllocHandle(hstmt)", world, handle,
+                                SQL_HANDLE_DBC, LIBRDF_FROM_STORAGE);
     handle->hstmt = hstmt;
     return NULL;
   }
@@ -328,6 +326,8 @@ rdf_lang2string(librdf_world *world,
     hd_value.data = val;
     hd_value.size = strlen(val) + 1; /* keep the terminating NUL */
     librdf_hash_put(handle->h_lang, &hd_key, &hd_value);
+  } else if(rc != SQL_NO_DATA_FOUND) {
+    rdf_virtuoso_ODBC_Errors("SQLFetch()", world, handle);
   }
 
 end:
@@ -380,7 +380,8 @@ rdf_type2string(librdf_world *world,
 
   rc = SQLAllocHandle(SQL_HANDLE_STMT, handle->hdbc, &handle->hstmt);
   if(!SQL_SUCCEEDED(rc)) {
-    rdf_virtuoso_ODBC_Errors("SQLAllocHandle(hstmt)", world, handle);
+    librdf_virtuoso_odbc_errors("SQLAllocHandle(hstmt)", world, handle,
+                                SQL_HANDLE_DBC, LIBRDF_FROM_STORAGE);
     handle->hstmt = hstmt;
     return NULL;
   }
@@ -407,6 +408,8 @@ rdf_type2string(librdf_world *world,
     hd_value.data = val;
     hd_value.size = strlen(val) + 1; /* keep the terminating NUL */
     librdf_hash_put(handle->h_type, &hd_key, &hd_value);
+  } else if(rc != SQL_NO_DATA_FOUND) {
+    rdf_virtuoso_ODBC_Errors("SQLFetch()", world, handle);
   }
 
 end:
@@ -1091,8 +1094,8 @@ librdf_storage_virtuoso_get_handle(librdf_storage* storage)
   /* Initialize closed Virtuoso connection handle */
   rc = SQLAllocHandle(SQL_HANDLE_ENV, NULL, &connection->henv);
   if(!SQL_SUCCEEDED(rc)) {
-    rdf_virtuoso_ODBC_Errors("SQLAllocHandle(henv)", storage->world,
-                             connection);
+    librdf_log(storage->world, 0, LIBRDF_LOG_ERROR, LIBRDF_FROM_STORAGE, NULL,
+               "Virtuoso SQLAllocHandle(henv) failed");
     goto end;
   }
 
@@ -1102,8 +1105,8 @@ librdf_storage_virtuoso_get_handle(librdf_storage* storage)
 
   rc = SQLAllocHandle(SQL_HANDLE_DBC, connection->henv, &connection->hdbc);
   if(!SQL_SUCCEEDED(rc)) {
-    rdf_virtuoso_ODBC_Errors("SQLAllocHandle(hdbc)", storage->world,
-                             connection);
+    librdf_virtuoso_odbc_errors("SQLAllocHandle(hdbc)", storage->world, connection,
+                                SQL_HANDLE_ENV, LIBRDF_FROM_STORAGE);
     goto end;
   }
 
@@ -1112,14 +1115,15 @@ librdf_storage_virtuoso_get_handle(librdf_storage* storage)
                         LIBRDF_VIRTUOSO_CONTEXT_DSN_SIZE,
                         &buflen, SQL_DRIVER_COMPLETE);
   if(!SQL_SUCCEEDED(rc)) {
-    rdf_virtuoso_ODBC_Errors("SQLConnect()", storage->world, connection);
+    librdf_virtuoso_odbc_errors("SQLConnect()", storage->world, connection,
+                                SQL_HANDLE_DBC, LIBRDF_FROM_STORAGE);
     goto end;
   }
 
   rc = SQLAllocHandle(SQL_HANDLE_STMT, connection->hdbc, &connection->hstmt);
   if(!SQL_SUCCEEDED(rc)) {
-    rdf_virtuoso_ODBC_Errors("SQLAllocHandle(hstmt)", storage->world,
-                             connection);
+    librdf_virtuoso_odbc_errors("SQLAllocHandle(hstmt)", storage->world, connection,
+                                SQL_HANDLE_DBC, LIBRDF_FROM_STORAGE);
     goto end;
   }
 
@@ -1526,6 +1530,8 @@ librdf_storage_virtuoso_size(librdf_storage* storage)
     int is_null;
     if(vGetDataINT(storage->world, handle, 1, &is_null, &count) == -1)
       count = -1;
+  } else if(rc != SQL_NO_DATA_FOUND) {
+    rdf_virtuoso_ODBC_Errors("SQLFetch()", storage->world, handle);
   }
   SQLCloseCursor(handle->hstmt);
 
@@ -2078,8 +2084,8 @@ librdf_storage_virtuoso_context_contains_statement(librdf_storage* storage,
   rc = SQLFetch(handle->hstmt);
   if(SQL_SUCCEEDED(rc)) {
     ret = 1;
-  } else if(rc == SQL_NO_DATA_FOUND) {
-    ret = 0;
+  } else if(rc != SQL_NO_DATA_FOUND) {
+    rdf_virtuoso_ODBC_Errors("SQLFetch()", storage->world, handle);
   }
 
   SQLCloseCursor(handle->hstmt);
@@ -3053,8 +3059,9 @@ librdf_storage_virtuoso_transaction_start(librdf_storage* storage)
   rc = SQLSetConnectAttr(context->transaction_handle->hdbc,
                          SQL_ATTR_AUTOCOMMIT,(SQLPOINTER)SQL_AUTOCOMMIT_ON, 0);
   if(!SQL_SUCCEEDED(rc)) {
-    rdf_virtuoso_ODBC_Errors("SQLSetConnectAttr(hdbc)", storage->world, 
-                             context->transaction_handle);
+    librdf_virtuoso_odbc_errors("SQLSetConnectAttr(hdbc)", storage->world,
+                                context->transaction_handle, SQL_HANDLE_DBC,
+                                LIBRDF_FROM_STORAGE);
     librdf_storage_virtuoso_release_handle(storage, context->transaction_handle);
     context->transaction_handle = NULL;
     return 1;
@@ -3109,8 +3116,9 @@ librdf_storage_virtuoso_transaction_commit(librdf_storage* storage)
 
   rc = SQLEndTran(SQL_HANDLE_DBC, context->transaction_handle->hdbc, SQL_COMMIT);
   if(!SQL_SUCCEEDED(rc))
-    rdf_virtuoso_ODBC_Errors("SQLEndTran(hdbc,COMMIT)", storage->world,
-                             context->transaction_handle);
+    librdf_virtuoso_odbc_errors("SQLEndTran(hdbc,COMMIT)", storage->world,
+                                context->transaction_handle, SQL_HANDLE_DBC,
+                                LIBRDF_FROM_STORAGE);
 
   librdf_storage_virtuoso_release_handle(storage, context->transaction_handle);
   context->transaction_handle = NULL;
@@ -3145,8 +3153,9 @@ librdf_storage_virtuoso_transaction_rollback(librdf_storage* storage)
   rc = SQLEndTran(SQL_HANDLE_DBC, context->transaction_handle->hdbc,
                   SQL_ROLLBACK);
   if(!SQL_SUCCEEDED(rc))
-    rdf_virtuoso_ODBC_Errors("SQLEndTran(hdbc,ROLLBACK)", storage->world,
-                             context->transaction_handle);
+    librdf_virtuoso_odbc_errors("SQLEndTran(hdbc,ROLLBACK)", storage->world,
+                                context->transaction_handle, SQL_HANDLE_DBC,
+                                LIBRDF_FROM_STORAGE);
 
   librdf_storage_virtuoso_release_handle(storage, context->transaction_handle);
   context->transaction_handle = NULL;

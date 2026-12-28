@@ -50,6 +50,11 @@ struct librdf_storage_virtuoso_connection_s {
 };
 
 
+void librdf_virtuoso_odbc_errors(const char *where, librdf_world *world,
+                                 librdf_storage_virtuoso_connection *handle,
+                                 SQLSMALLINT type, librdf_log_facility facility);
+
+
 typedef int vquery_results_type;
 
 #define VQUERY_RESULTS_UNKNOWN   0
