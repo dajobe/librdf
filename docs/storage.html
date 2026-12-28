@@ -32,6 +32,35 @@ the storage options used.
 </ul>
 
 
+<h2><a name="sharing">Using one storage from several models</a></h2>
+
+<p>From Redland 1.0.18, several models can use the same storage at the
+same time, with any of the storage modules.  With Redland 1.0.17 and
+older, only one model can safely use a storage at a time: making a second
+one, or freeing either of them, can lose triples or crash.</p>
+
+<p>Models that use the same storage are views of the same graph:</p>
+<ul>
+<li>A change made with one model is seen by all of them.</li>
+<li>They share one transaction, in the stores that support transactions.
+Committing or rolling back with one model includes the changes made with
+the others.</li>
+<li>Freeing a model synchronises the storage.  The storage is closed when
+the last model is freed, which rolls back a transaction that was not
+committed.</li>
+</ul>
+
+<p>To have separate graphs, create a storage for each model.</p>
+
+<p>A new model can be made on a storage after its last model was freed,
+which opens the storage again.  The <code>memory</code> and
+<code>trees</code> stores then start empty, since closing them discards
+the triples.  The <code>sqlite</code> store and the <code>hashes</code>
+store with hash type <code>bdb</code> also start empty if the storage was
+created with option <code>new='yes'</code>, since opening them again makes
+a new store.</p>
+
+
 <h2><a name="hashes">Store 'hashes'</a></h2>
 
 <p>This module is always present (cannot be removed) and provides

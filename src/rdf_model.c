@@ -291,7 +291,10 @@ librdf_model_enumerate(librdf_world* world,
  *
  * Several models can use the same storage at the same time, from Redland
  * 1.0.18.  They all see the same statements and share any transaction.  The
- * storage is closed when the last of them is freed.
+ * storage is closed when the last of them is freed.  With older versions,
+ * only one model can safely use a storage at a time.  The section
+ * on <link linkend="redland-storage-sharing">using one storage from several
+ * models</link> has the details.
  *
  * Return value: a new #librdf_model object or NULL on failure
  */
@@ -1841,7 +1844,10 @@ librdf_model_contains_context(librdf_model* model, librdf_node* context) {
  * @model: the model object
  * 
  * Start a transaction
- * 
+ *
+ * The transaction belongs to the storage, so it is shared by all the models
+ * that use the same storage.
+ *
  * Return value: non-0 on failure
  **/
 int
