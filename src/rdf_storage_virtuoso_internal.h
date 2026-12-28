@@ -48,6 +48,8 @@ struct librdf_storage_virtuoso_connection_s {
   int transaction_aborted;
   /* Non-0 if the connection must be closed rather than used again */
   int broken;
+  /* Non-0 if it is broken because the server is gone, until it is closed */
+  int lost;
   /* Non-0 if its users can go on, but it must be closed after the last one */
   int retired;
   /* Non-0 if its errors are not logged, as there is another way to go on.

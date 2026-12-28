@@ -241,7 +241,9 @@ that was never executed and when using a stream of query results after freeing
 the results and the query.  Fixed a leaked connection when executing a query
 twice.  Streams and iterators with a filter now end if the connection to the
 server is lost.  They could loop forever.  More errors from the ODBC driver
-are now logged.
+are now logged.  After losing the server, the store now connects again at its
+next use.  Virtuoso's driver raises <code>SIGPIPE</code> then, so on Unix a
+program has to ignore that signal or it ends.
 </p>
 
 <h2>Utility changes</h2>

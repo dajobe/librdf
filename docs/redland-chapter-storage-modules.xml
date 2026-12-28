@@ -626,7 +626,12 @@ with a handle ignores the handle.
   whether something is there, then finds nothing.  Roll the transaction
   back and start it again.  A commit fails, and also ends the transaction
   with a rollback.  If the connection fails during commit, the outcome can
-  be unknown.</para></listitem>
+  be unknown.</para>
+  <para>If the server has gone away, an operation fails, and the next one
+  outside that transaction connects again.  To close the old connection,
+  Virtuoso's driver writes to it, which raises <literal>SIGPIPE</literal> on
+  Unix.  This ends the program, unless it ignores or handles that
+  signal.</para></listitem>
   <listitem><para>Clearing a graph in a transaction removes the triples
   that the transaction can see.  At the default isolation level of
   Virtuoso 7, it does not wait for transactions that only add triples to

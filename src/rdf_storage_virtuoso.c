@@ -168,7 +168,7 @@ librdf_virtuoso_odbc_errors(const char *where, librdf_world *world,
        !strcmp(code, "08007") || !strcmp(code, "08003") || !strcmp(code, "25S01") ||
        !strcmp(code, "HY117") || !strcmp(code, "HYT01") ||
        !strncmp(msg, "CL066:", 6))
-      connection->broken = ended = 1;
+      connection->broken = connection->lost = ended = 1;
 
     if(!connection->quiet || (connection->quiet == 1 && ended))
       librdf_log(world, 0, LIBRDF_LOG_ERROR, facility, NULL,
@@ -1088,6 +1088,7 @@ librdf_storage_virtuoso_close_connection(librdf_storage* storage,
       return;
     }
     connection->hdbc = NULL;
+    connection->lost = 0;
   }
 
   if(connection->henv) {
@@ -1408,6 +1409,12 @@ librdf_storage_virtuoso_drop_connection_user(librdf_storage* storage,
                                              librdf_storage_virtuoso_connection *connection)
 {
   if(--connection->usage > 0)
+    return;
+
+  /* The driver writes to the server to close it.  If that is gone, this
+   * raises SIGPIPE, which by default ends the program.  Do that in the next
+   * use of the pool, so that the caller gets the failure first. */
+  if(connection->lost)
     return;
 
   if(connection->broken || connection->retired)
@@ -2501,11 +2508,14 @@ bad_count:
              "Expected one non-negative Virtuoso count");
 
 end:
-  rc = SQLFreeStmt(handle->hstmt, SQL_CLOSE);
-  if(!SQL_SUCCEEDED(rc)) {
-    LIBRDF_VIRTUOSO_CONNECTION_OF(handle)->broken = 1;
-    rdf_virtuoso_ODBC_Errors("SQLFreeStmt(SQL_CLOSE)", storage->world, handle);
-    ret = -1;
+  /* This can write to the server too, so not if that is gone */
+  if(!LIBRDF_VIRTUOSO_CONNECTION_OF(handle)->lost) {
+    rc = SQLFreeStmt(handle->hstmt, SQL_CLOSE);
+    if(!SQL_SUCCEEDED(rc)) {
+      LIBRDF_VIRTUOSO_CONNECTION_OF(handle)->broken = 1;
+      rdf_virtuoso_ODBC_Errors("SQLFreeStmt(SQL_CLOSE)", storage->world, handle);
+      ret = -1;
+    }
   }
   rc = SQLFreeStmt(handle->hstmt, SQL_RESET_PARAMS);
   if(!SQL_SUCCEEDED(rc)) {
@@ -4344,7 +4354,7 @@ librdf_storage_virtuoso_transaction_end(librdf_storage* storage,
     ret = 1;
 
     /* Turning autocommit on commits any open work, so it must be undone */
-    if(completion == SQL_COMMIT) {
+    if(completion == SQL_COMMIT && !handle->lost) {
       rc = SQLEndTran(SQL_HANDLE_DBC, handle->hdbc, SQL_ROLLBACK);
       if(!SQL_SUCCEEDED(rc))
         librdf_virtuoso_odbc_errors("SQLEndTran(hdbc,ROLLBACK)", storage->world,
@@ -4370,7 +4380,7 @@ librdf_storage_virtuoso_transaction_end(librdf_storage* storage,
                                                            SQL_AUTOCOMMIT_ON);
 
   /* Retire a bad session even if a result still references its pool slot. */
-  if(handle->broken && handle->usage > 1)
+  if(handle->broken && !handle->lost && handle->usage > 1)
     librdf_storage_virtuoso_close_connection(storage, handle);
 
   librdf_storage_virtuoso_drop_connection_user(storage, handle);
