@@ -49,6 +49,12 @@ pre
   <li>Searching a <code>virtuoso</code> store now returns a failure when the
   results cannot be read.  It used to return no results.
   </li>
+  <li>On a <code>virtuoso</code> store,
+  <code>librdf_model_context_remove_statements()</code> now removes all
+  triples in the specified context.  It used to remove none.  Rolling
+  back a transaction will not restore the triples (see
+  <a href="#issue53">#53</a> below).
+  </li>
   <li>Parsing N-Quads or TriG into a model that supports contexts now adds
   triples in a named graph to the context with that name.  They used to be
   added without a context.  The graph name can be a URI or a blank node, but
@@ -97,6 +103,8 @@ pre
 <h2>Issues fixed</h2>
 
 <ul>
+  <li><a href="https://github.com/dajobe/librdf/issues/42">#42</a>:
+  Virtuoso store: removing all statements in a context removes nothing</li>
   <li><a href="https://github.com/dajobe/librdf/issues/44">#44</a>:
   Failed writes are reported as success, and the file store can replace a
   good file with a partial one</li>
@@ -115,6 +123,9 @@ pre
 
 <h2>Merged pull requests</h2>
 <ul>
+  <li>#51 from mvanhorn:
+  Fix clearing a graph in Virtuoso storage
+  </li>
   <li>#50 from ozkanerbatuhan:
   Fix the location printed by the default log output
   </li>
@@ -256,12 +267,12 @@ The documentation no longer lists RDQL as supported.
 <h2>Known problems</h2>
 
 <ul>
+  <li id="issue53"><a href="https://github.com/dajobe/librdf/issues/53">#53</a>:
+  The virtuoso store commits each change immediately.  Rolling back a
+  transaction reports success but does not undo any changes.</li>
   <li><a href="https://github.com/dajobe/librdf/issues/48">#48</a>:
   Searching a virtuoso store fails with the ODBC driver from Virtuoso 7.2.8
   or newer.  The driver from 7.2.7 works.</li>
-  <li><a href="https://github.com/dajobe/librdf/issues/42">#42</a>:
-  Removing all the triples in a context of a virtuoso store removes
-  nothing.</li>
   <li><a href="https://github.com/dajobe/librdf/issues/37">#37</a>:
   Listing the contexts of a mysql or postgresql store returns nothing if any
   triple has no context.</li>
