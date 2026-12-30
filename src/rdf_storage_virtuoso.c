@@ -107,6 +107,8 @@ static void* librdf_storage_virtuoso_transaction_get_handle(librdf_storage* stor
 
 static int librdf_storage_virtuoso_context_add_statement_helper(librdf_storage* storage, librdf_node* context_node, librdf_statement* statement);
 static int librdf_storage_virtuoso_connection_ended(librdf_storage* storage, librdf_storage_virtuoso_connection *handle);
+static void librdf_storage_virtuoso_remember_literal_type(librdf_storage* storage, librdf_hash** hash, librdf_hash_datum* key, librdf_hash_datum* value);
+static void librdf_storage_virtuoso_forget_literal_types(librdf_storage_virtuoso_instance* context);
 static void librdf_storage_virtuoso_retry_literal_types(librdf_storage_virtuoso_instance* context);
 static int librdf_storage_virtuoso_register_literal_type(librdf_storage* storage, librdf_storage_virtuoso_connection *handle, librdf_node* node);
 static void librdf_storage_virtuoso_release_handle(librdf_storage* storage, librdf_storage_virtuoso_connection *handle);
@@ -512,7 +514,7 @@ librdf_storage_virtuoso_restore_isolation(librdf_world *world,
 
 /*
  * rdf_lang2string:
- * @world: redland world
+ * @storage: storage object
  * @handle: virtoso storage connection handle
  * @key: language ID key
  * @failed: set to non-0 if the lookup fails, and not if there is none
@@ -522,10 +524,12 @@ librdf_storage_virtuoso_restore_isolation(librdf_world *world,
  * Return value: new language string or NULL on failure.
  */
 static char*
-rdf_lang2string(librdf_world *world,
+rdf_lang2string(librdf_storage *storage,
                 librdf_storage_virtuoso_connection *handle, short key,
                 int *failed)
 {
+  librdf_world *world = storage->world;
+  librdf_storage_virtuoso_instance *context;
   char *val = NULL;
   char query[]="select RL_ID from DB.DBA.RDF_LANGUAGE where RL_TWOBYTE=?";
   int rc;
@@ -539,7 +543,9 @@ rdf_lang2string(librdf_world *world,
   hd_key.data = &key;
   hd_key.size = sizeof(short);
 
-  old_value = librdf_hash_get_one(handle->h_lang, &hd_key);
+  context = (librdf_storage_virtuoso_instance*)storage->instance;
+  old_value = context->h_lang ? librdf_hash_get_one(context->h_lang, &hd_key) :
+                                NULL;
   if(old_value) {
     /* the value is a copy that the caller now owns */
     val = (char*)old_value->data;
@@ -588,7 +594,8 @@ rdf_lang2string(librdf_world *world,
     }
     hd_value.data = val;
     hd_value.size = strlen(val) + 1; /* keep the terminating NUL */
-    librdf_hash_put(handle->h_lang, &hd_key, &hd_value);
+    librdf_storage_virtuoso_remember_literal_type(storage, &context->h_lang,
+                                                  &hd_key, &hd_value);
   } else if(rc != SQL_NO_DATA_FOUND) {
     rdf_virtuoso_ODBC_Errors("SQLFetch()", world, handle);
     *failed = 1;
@@ -606,7 +613,7 @@ end:
 
 /*
  * rdf_type2string:
- * @world: redland world
+ * @storage: storage object
  * @handle: virtoso storage connection handle
  * @key: type ID key
  * @failed: set to non-0 if the lookup fails, and not if there is none
@@ -616,10 +623,12 @@ end:
  * Return value: new type URI string or NULL on failure.
  */
 static char*
-rdf_type2string(librdf_world *world,
+rdf_type2string(librdf_storage *storage,
                 librdf_storage_virtuoso_connection *handle, short key,
                 int *failed)
 {
+  librdf_world *world = storage->world;
+  librdf_storage_virtuoso_instance *context;
   char *val = NULL;
   char query[] = "select RDT_QNAME from DB.DBA.RDF_DATATYPE where RDT_TWOBYTE=?";
   int rc;
@@ -633,7 +642,9 @@ rdf_type2string(librdf_world *world,
   hd_key.data = &key;
   hd_key.size = sizeof(short);
 
-  old_value = librdf_hash_get_one(handle->h_type,&hd_key);
+  context = (librdf_storage_virtuoso_instance*)storage->instance;
+  old_value = context->h_type ? librdf_hash_get_one(context->h_type, &hd_key) :
+                                NULL;
   if(old_value) {
     /* the value is a copy that the caller now owns */
     val = (char*)old_value->data;
@@ -682,7 +693,8 @@ rdf_type2string(librdf_world *world,
     }
     hd_value.data = val;
     hd_value.size = strlen(val) + 1; /* keep the terminating NUL */
-    librdf_hash_put(handle->h_type, &hd_key, &hd_value);
+    librdf_storage_virtuoso_remember_literal_type(storage, &context->h_type,
+                                                  &hd_key, &hd_value);
   } else if(rc != SQL_NO_DATA_FOUND) {
     rdf_virtuoso_ODBC_Errors("SQLFetch()", world, handle);
     *failed = 1;
@@ -820,8 +832,8 @@ rdf2node(librdf_storage *storage, librdf_storage_virtuoso_connection *handle,
     case VIRTUOSO_DV_RDF:
       if(1) {
 	int failed = 0;
-	char *s_type = rdf_type2string(storage->world, handle, l_type, &failed);
-	char *s_lang = rdf_lang2string(storage->world, handle, l_lang, &failed);
+	char *s_type = rdf_type2string(storage, handle, l_type, &failed);
+	char *s_lang = rdf_lang2string(storage, handle, l_lang, &failed);
 
 	if(s_type)
 	  u_type = librdf_new_uri(storage->world,(unsigned char *)s_type);
@@ -1432,8 +1444,6 @@ librdf_storage_virtuoso_get_transaction_handle(librdf_storage* storage,
   handle->status = VIRTUOSO_CONNECTION_BUSY;
   handle->henv = connection->henv;
   handle->hdbc = connection->hdbc;
-  handle->h_lang = connection->h_lang;
-  handle->h_type = connection->h_type;
   handle->v_release_connection = connection->v_release_connection;
   handle->v_rdf2node = connection->v_rdf2node;
   handle->v_GetDataCHAR = connection->v_GetDataCHAR;
@@ -1579,9 +1589,12 @@ librdf_storage_virtuoso_get_pool_handle(librdf_storage* storage)
     goto end;
   }
 
+  /* The server can have started again, even with another database such as a
+   * backup.  The connection of an open transaction would be lost then. */
+  if(!context->transaction_handle)
+    librdf_storage_virtuoso_forget_literal_types(context);
+
   /* Update status and return */
-  connection->h_lang = context->h_lang;
-  connection->h_type = context->h_type;
   connection->v_release_connection = librdf_storage_virtuoso_release_handle;
   connection->v_rdf2node = rdf2node;
   connection->v_GetDataCHAR = vGetDataCHAR;
@@ -1749,24 +1762,6 @@ librdf_storage_virtuoso_init(librdf_storage* storage, const char *name,
   context->database = librdf_hash_get_del(options, "database");
   context->charset = librdf_hash_get_del(options, "charset");
 
-  context->h_lang = librdf_new_hash(storage->world, NULL);
-  if(!context->h_lang)
-    LIBRDF_FATAL1(storage->world, LIBRDF_FROM_STORAGE,
-                  "Failed to create Virtuoso language hash from factory");
-
-  if(librdf_hash_open(context->h_lang, NULL, 0, 1, 1, NULL))
-    LIBRDF_FATAL1(storage->world, LIBRDF_FROM_STORAGE, 
-                  "Failed to open Virtuoso language hash");
-
-  context->h_type = librdf_new_hash(storage->world, NULL);
-  if(!context->h_type)
-    LIBRDF_FATAL1(storage->world, LIBRDF_FROM_STORAGE,
-                  "Failed to create Virtuoso type hash from factory");
-
-  if(librdf_hash_open(context->h_type, NULL, 0, 1, 1, NULL))
-    LIBRDF_FATAL1(storage->world, LIBRDF_FROM_STORAGE,
-                  "Failed to open Virtuoso type hash");
-
   if(!name)
     name="virt:DEFAULT";
 
@@ -1896,18 +1891,7 @@ librdf_storage_virtuoso_terminate(librdf_storage* storage)
   if(context->conn_str)
     LIBRDF_FREE(char*, (char*)context->conn_str);
 
-  if(context->h_lang) {
-    librdf_free_hash(context->h_lang);
-    context->h_lang = NULL;
-  }
-  if(context->h_type) {
-    librdf_free_hash(context->h_type);
-    context->h_type = NULL;
-  }
-  if(context->h_registered) {
-    librdf_free_hash(context->h_registered);
-    context->h_registered = NULL;
-  }
+  librdf_storage_virtuoso_forget_literal_types(context);
   librdf_storage_virtuoso_retry_literal_types(context);
 }
 
@@ -3220,25 +3204,60 @@ librdf_storage_virtuoso_commit_literal_type(librdf_storage* storage,
 
 
 /*
- * librdf_storage_virtuoso_new_literal_types:
+ * librdf_storage_virtuoso_remember_literal_type:
  * @storage: the storage
+ * @hash: pointer to one of the lists of datatypes and languages
+ * @key: key
+ * @value: value
  *
- * INTERNAL - Create an empty hash for datatypes and languages
+ * INTERNAL - Add a datatype or language to a list, creating it if needed
  *
- * Return value: new hash, or NULL on failure
+ * If that fails, it is only looked up again.
+ *
+ * Return value: None.
  **/
-static librdf_hash*
-librdf_storage_virtuoso_new_literal_types(librdf_storage* storage)
+static void
+librdf_storage_virtuoso_remember_literal_type(librdf_storage* storage,
+                                              librdf_hash** hash,
+                                              librdf_hash_datum* key,
+                                              librdf_hash_datum* value)
 {
-  librdf_hash* hash;
-
-  hash = librdf_new_hash(storage->world, NULL);
-  if(hash && librdf_hash_open(hash, NULL, 0, 1, 1, NULL)) {
-    librdf_free_hash(hash);
-    hash = NULL;
+  if(!*hash) {
+    *hash = librdf_new_hash(storage->world, NULL);
+    if(*hash && librdf_hash_open(*hash, NULL, 0, 1, 1, NULL)) {
+      librdf_free_hash(*hash);
+      *hash = NULL;
+    }
   }
 
-  return hash;
+  if(*hash)
+    librdf_hash_put(*hash, key, value);
+}
+
+
+/*
+ * librdf_storage_virtuoso_forget_literal_types:
+ * @context: the storage instance
+ *
+ * INTERNAL - Forget which datatypes and languages the database has
+ *
+ * Return value: None.
+ **/
+static void
+librdf_storage_virtuoso_forget_literal_types(librdf_storage_virtuoso_instance* context)
+{
+  if(context->h_lang) {
+    librdf_free_hash(context->h_lang);
+    context->h_lang = NULL;
+  }
+  if(context->h_type) {
+    librdf_free_hash(context->h_type);
+    context->h_type = NULL;
+  }
+  if(context->h_registered) {
+    librdf_free_hash(context->h_registered);
+    context->h_registered = NULL;
+  }
 }
 
 
@@ -3307,18 +3326,13 @@ librdf_storage_virtuoso_register_literal_type(librdf_storage* storage,
 
   context = (librdf_storage_virtuoso_instance*)storage->instance;
 
-  if(!context->h_registered) {
-    context->h_registered = librdf_storage_virtuoso_new_literal_types(storage);
-    if(!context->h_registered)
-      return 1;
-  }
-
   /* A relative URI can be the same as a language */
   key.data = (void*)name;
   key.size = strlen(name);
   value.data = (void*)(is_language ? "l" : "t");
   value.size = 1;
-  if(librdf_hash_exists(context->h_registered, &key, &value) > 0)
+  if(context->h_registered &&
+     librdf_hash_exists(context->h_registered, &key, &value) > 0)
     return 0;
 
   /* Virtuoso 5 does not have rdf_cache_id(), and 6.0 does not have
@@ -3350,10 +3364,9 @@ librdf_storage_virtuoso_register_literal_type(librdf_storage* storage,
       return 1;
 
     if(rc < 0) {
-      if(!context->h_unregistered)
-        context->h_unregistered = librdf_storage_virtuoso_new_literal_types(storage);
-      if(context->h_unregistered)
-        librdf_hash_put(context->h_unregistered, &key, &value);
+      librdf_storage_virtuoso_remember_literal_type(storage,
+                                                    &context->h_unregistered,
+                                                    &key, &value);
       if(!context->register_failed)
         context->register_failed = now;
     }
@@ -3361,7 +3374,8 @@ librdf_storage_virtuoso_register_literal_type(librdf_storage* storage,
       return 0;
   }
 
-  librdf_hash_put(context->h_registered, &key, &value);
+  librdf_storage_virtuoso_remember_literal_type(storage, &context->h_registered,
+                                                &key, &value);
 
   return 0;
 }
@@ -4588,10 +4602,8 @@ librdf_storage_virtuoso_transaction_end(librdf_storage* storage,
   }
 
   if(ret || completion != SQL_COMMIT) {
-    if(context->h_registered) {
-      librdf_free_hash(context->h_registered);
-      context->h_registered = NULL;
-    }
+    /* After a restart, the server gives their numbers to others */
+    librdf_storage_virtuoso_forget_literal_types(context);
     /* Virtuoso 7 keeps the compiled queries of a connection.  They can have
      * the IDs of datatypes that the rollback removed, and then fail. */
     handle->retired = 1;

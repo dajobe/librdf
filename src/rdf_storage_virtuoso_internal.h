@@ -66,9 +66,6 @@ struct librdf_storage_virtuoso_connection_s {
   librdf_storage_virtuoso_connection *statements;
   librdf_storage_virtuoso_connection *next;
 
-  librdf_hash *h_lang;
-  librdf_hash *h_type;
-
   void (*v_release_connection)(librdf_storage* storage, librdf_storage_virtuoso_connection *handle);
   librdf_node* (*v_rdf2node)(librdf_storage *storage, librdf_storage_virtuoso_connection *handle, int col, char *data);
   char* (*v_GetDataCHAR)(librdf_world *world, librdf_storage_virtuoso_connection *handle, int col, int *is_null);
@@ -178,11 +175,11 @@ typedef struct {
   int bulk;
   int merge;
 
+  /* Languages and datatypes of literals by their number in the database, and
+   * the names of those that it has.  NULL if empty.  Emptied by a rollback,
+   * which can remove them from it, and by a new connection. */
   librdf_hash* h_lang;
   librdf_hash* h_type;
-
-  /* Datatypes and languages of literals that the database has.  Emptied by
-   * a rollback, which can remove them from it. */
   librdf_hash* h_registered;
   /* New ones that could not be committed, and since when, or 0.  Do not try
    * those again until some time after that, or until a transaction starts or
