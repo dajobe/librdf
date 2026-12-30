@@ -650,7 +650,8 @@ with a handle ignores the handle.
   that clear a graph can deadlock with, or wait for, ones that only use
   other graphs.  With Virtuoso 6, a user who can write to a graph but not
   read it cannot clear it in a transaction, and has to roll the transaction
-  back after trying.</para></listitem>
+  back after trying.  Also with Virtuoso 6, <literal>CLEAR GRAPH</literal> in
+  the text of a Virtuoso query commits the transaction.</para></listitem>
   <listitem><para>If a Virtuoso 7 server stops without shutting down, a
   triple that one transaction both added and removed can be back in the
   store when the server starts again, even though that transaction was
