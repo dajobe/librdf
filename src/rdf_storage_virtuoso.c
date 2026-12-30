@@ -3869,11 +3869,6 @@ librdf_storage_virtuoso_find_statements_in_context(librdf_storage* storage,
     }
   }
 
-  if(librdf_storage_virtuoso_register_literal_type(storage, sos->handle, object)) {
-    librdf_storage_virtuoso_find_statements_in_context_finished((void*)sos);
-    goto end;
-  }
-
   if(!subject)
     s_subject="?s";
 
@@ -3885,6 +3880,11 @@ librdf_storage_virtuoso_find_statements_in_context(librdf_storage* storage,
 
   ctxt_node = librdf_storage_virtuoso_fcontext2string(storage, context_node);
   if(!ctxt_node) {
+    librdf_storage_virtuoso_find_statements_in_context_finished((void*)sos);
+    goto end;
+  }
+
+  if(librdf_storage_virtuoso_register_literal_type(storage, sos->handle, object)) {
     librdf_storage_virtuoso_find_statements_in_context_finished((void*)sos);
     goto end;
   }
