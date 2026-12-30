@@ -240,8 +240,9 @@ each other, and what differs in older versions of Virtuoso.
 that was never executed and when using a stream of query results after freeing
 the results and the query.  Fixed a leaked connection when executing a query
 twice.  Streams and iterators with a filter now end if the connection to the
-server is lost.  They could loop forever.  More errors from the ODBC driver
-are now logged.  After losing the server, the store now connects again at its
+server is lost.  They could loop forever.  A literal could also be returned
+without its datatype or language then.  More errors from the ODBC driver are
+now logged.  After losing the server, the store now connects again at its
 next use.  It also no longer ends the program then, with the
 <code>SIGPIPE</code> signal that Virtuoso's driver raises on Unix.  On macOS,
 a program with several threads still has to ignore that signal.

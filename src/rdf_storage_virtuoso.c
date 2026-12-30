@@ -106,6 +106,7 @@ static int librdf_storage_virtuoso_transaction_rollback(librdf_storage* storage)
 static void* librdf_storage_virtuoso_transaction_get_handle(librdf_storage* storage);
 
 static int librdf_storage_virtuoso_context_add_statement_helper(librdf_storage* storage, librdf_node* context_node, librdf_statement* statement);
+static int librdf_storage_virtuoso_connection_ended(librdf_storage* storage, librdf_storage_virtuoso_connection *handle);
 static void librdf_storage_virtuoso_retry_literal_types(librdf_storage_virtuoso_instance* context);
 static int librdf_storage_virtuoso_register_literal_type(librdf_storage* storage, librdf_storage_virtuoso_connection *handle, librdf_node* node);
 static void librdf_storage_virtuoso_release_handle(librdf_storage* storage, librdf_storage_virtuoso_connection *handle);
@@ -514,6 +515,7 @@ librdf_storage_virtuoso_restore_isolation(librdf_world *world,
  * @world: redland world
  * @handle: virtoso storage connection handle
  * @key: language ID key
+ * @failed: set to non-0 if the lookup fails, and not if there is none
  *
  * INTERNAL - turn an rdf_language ID into a language string
  *
@@ -521,7 +523,8 @@ librdf_storage_virtuoso_restore_isolation(librdf_world *world,
  */
 static char*
 rdf_lang2string(librdf_world *world,
-                librdf_storage_virtuoso_connection *handle, short key)
+                librdf_storage_virtuoso_connection *handle, short key,
+                int *failed)
 {
   char *val = NULL;
   char query[]="select RL_ID from DB.DBA.RDF_LANGUAGE where RL_TWOBYTE=?";
@@ -554,6 +557,7 @@ rdf_lang2string(librdf_world *world,
     librdf_virtuoso_odbc_errors("SQLAllocHandle(hstmt)", world, handle,
                                 SQL_HANDLE_DBC, LIBRDF_FROM_STORAGE);
     handle->hstmt = hstmt;
+    *failed = 1;
     return NULL;
   }
 
@@ -561,6 +565,7 @@ rdf_lang2string(librdf_world *world,
                         SQL_SMALLINT, 0, 0, &key, 0, &m_ind);
   if(!SQL_SUCCEEDED(rc)) {
     rdf_virtuoso_ODBC_Errors("SQLBindParameter()", world, handle);
+    *failed = 1;
     goto end;
   }
 
@@ -568,6 +573,7 @@ rdf_lang2string(librdf_world *world,
   rc = SQLExecDirect(handle->hstmt,(UCHAR *) query, SQL_NTS);
   if(!SQL_SUCCEEDED(rc)) {
     rdf_virtuoso_ODBC_Errors("SQLExecDirect()", world, handle);
+    *failed = 1;
     goto end;
   }
 
@@ -575,13 +581,17 @@ rdf_lang2string(librdf_world *world,
   if(SQL_SUCCEEDED(rc)) {
     int is_null;
     val = vGetDataCHAR(world, handle, 1, &is_null);
-    if(!val || is_null)
-	goto end;
+    if(!val) {
+      if(!is_null)
+        *failed = 1;
+      goto end;
+    }
     hd_value.data = val;
     hd_value.size = strlen(val) + 1; /* keep the terminating NUL */
     librdf_hash_put(handle->h_lang, &hd_key, &hd_value);
   } else if(rc != SQL_NO_DATA_FOUND) {
     rdf_virtuoso_ODBC_Errors("SQLFetch()", world, handle);
+    *failed = 1;
   }
 
 end:
@@ -599,6 +609,7 @@ end:
  * @world: redland world
  * @handle: virtoso storage connection handle
  * @key: type ID key
+ * @failed: set to non-0 if the lookup fails, and not if there is none
  *
  * INTERNAL - turn an rdf_type ID into a URI string
  *
@@ -606,7 +617,8 @@ end:
  */
 static char*
 rdf_type2string(librdf_world *world,
-                librdf_storage_virtuoso_connection *handle, short key)
+                librdf_storage_virtuoso_connection *handle, short key,
+                int *failed)
 {
   char *val = NULL;
   char query[] = "select RDT_QNAME from DB.DBA.RDF_DATATYPE where RDT_TWOBYTE=?";
@@ -639,6 +651,7 @@ rdf_type2string(librdf_world *world,
     librdf_virtuoso_odbc_errors("SQLAllocHandle(hstmt)", world, handle,
                                 SQL_HANDLE_DBC, LIBRDF_FROM_STORAGE);
     handle->hstmt = hstmt;
+    *failed = 1;
     return NULL;
   }
 
@@ -646,6 +659,7 @@ rdf_type2string(librdf_world *world,
                         SQL_SMALLINT, 0, 0, &key, 0, &m_ind);
   if(!SQL_SUCCEEDED(rc)) {
     rdf_virtuoso_ODBC_Errors("SQLBindParameter()", world, handle);
+    *failed = 1;
     goto end;
   }
 
@@ -653,6 +667,7 @@ rdf_type2string(librdf_world *world,
   rc = SQLExecDirect(handle->hstmt,(UCHAR *) query, SQL_NTS);
   if(!SQL_SUCCEEDED(rc)) {
     rdf_virtuoso_ODBC_Errors("SQLExecDirect()", world, handle);
+    *failed = 1;
     goto end;
   }
 
@@ -660,13 +675,17 @@ rdf_type2string(librdf_world *world,
   if(SQL_SUCCEEDED(rc)) {
     int is_null;
     val = vGetDataCHAR(world, handle, 1, &is_null);
-    if(!val || is_null)
-	goto end;
+    if(!val) {
+      if(!is_null)
+        *failed = 1;
+      goto end;
+    }
     hd_value.data = val;
     hd_value.size = strlen(val) + 1; /* keep the terminating NUL */
     librdf_hash_put(handle->h_type, &hd_key, &hd_value);
   } else if(rc != SQL_NO_DATA_FOUND) {
     rdf_virtuoso_ODBC_Errors("SQLFetch()", world, handle);
+    *failed = 1;
   }
 
 end:
@@ -800,16 +819,19 @@ rdf2node(librdf_storage *storage, librdf_storage_virtuoso_connection *handle,
 
     case VIRTUOSO_DV_RDF:
       if(1) {
-	char *s_type = rdf_type2string(storage->world, handle, l_type);
-	char *s_lang = rdf_lang2string(storage->world, handle, l_lang);
+	int failed = 0;
+	char *s_type = rdf_type2string(storage->world, handle, l_type, &failed);
+	char *s_lang = rdf_lang2string(storage->world, handle, l_lang, &failed);
 
 	if(s_type)
 	  u_type = librdf_new_uri(storage->world,(unsigned char *)s_type);
 
-	node = librdf_new_node_from_typed_literal(storage->world,
-                                                  (const unsigned char *)data,
-                                                  s_lang, 
-                                                  u_type);
+	/* Fail rather than return a literal that lacks one of them */
+	if(!failed || !librdf_storage_virtuoso_connection_ended(storage, handle))
+	  node = librdf_new_node_from_typed_literal(storage->world,
+                                                    (const unsigned char *)data,
+                                                    s_lang,
+                                                    u_type);
 	if(s_type)
 	  LIBRDF_FREE(char*, s_type);
 	if(s_lang)
@@ -2984,7 +3006,8 @@ librdf_storage_virtuoso_connection_ended(librdf_storage* storage,
   connection = LIBRDF_VIRTUOSO_CONNECTION_OF(handle);
 
   return connection->broken ||
-         (context->transaction_handle && connection->transaction_aborted);
+         (connection == context->transaction_handle &&
+          connection->transaction_aborted);
 }
 
 
