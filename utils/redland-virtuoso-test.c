@@ -1339,7 +1339,7 @@ main(int argc, char *argv[])
 
     rc=librdf_model_transaction_start(model);
     if(!rc) {
-      if(librdf_model_contains_statement(model, literals[0]) > 0)
+      if(librdf_model_contains_statement(model, literals[0]))
         rc=1;
       rc |= librdf_model_context_add_statement(model, context_node, literals[1]);
       rc |= librdf_model_transaction_rollback(model);
