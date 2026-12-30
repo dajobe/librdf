@@ -48,8 +48,6 @@ struct librdf_storage_virtuoso_connection_s {
   int transaction_aborted;
   /* Non-0 if the connection must be closed rather than used again */
   int broken;
-  /* Non-0 if it is broken because the server is gone, until it is closed */
-  int lost;
   /* Non-0 if its users can go on, but it must be closed after the last one */
   int retired;
   /* Non-0 if its errors are not logged, as there is another way to go on.
@@ -81,6 +79,41 @@ struct librdf_storage_virtuoso_connection_s {
 /* The connection that has the usage and error flags of a handle */
 #define LIBRDF_VIRTUOSO_CONNECTION_OF(handle) \
   ((handle)->owner ? (handle)->owner : (handle))
+
+
+/* Included here, as a file without it would use the ODBC functions directly */
+#include <signal.h>
+#ifdef SIGPIPE
+/* The calls in which Virtuoso's driver can raise SIGPIPE if the server is gone.
+ * These hold it back.  SQLGetData() is not one of them.  It writes to the
+ * server only for a LONG VARCHAR value, which is not supported here, and only
+ * the second write to a lost connection raises the signal.  After the first,
+ * SQLFetch() already fails.  Holding the signal back in SQLGetData() too would
+ * slow down reading, as that is called often. */
+SQLRETURN librdf_virtuoso_driver_connect(SQLHDBC hdbc, SQLHWND window, SQLCHAR* in, SQLSMALLINT in_length, SQLCHAR* out, SQLSMALLINT out_size, SQLSMALLINT* out_length, SQLUSMALLINT completion);
+SQLRETURN librdf_virtuoso_set_connect_attr(SQLHDBC hdbc, SQLINTEGER attribute, SQLPOINTER value, SQLINTEGER length);
+SQLRETURN librdf_virtuoso_exec_direct(SQLHSTMT hstmt, SQLCHAR* text, SQLINTEGER length);
+SQLRETURN librdf_virtuoso_fetch(SQLHSTMT hstmt);
+SQLRETURN librdf_virtuoso_close_cursor(SQLHSTMT hstmt);
+SQLRETURN librdf_virtuoso_free_stmt(SQLHSTMT hstmt, SQLUSMALLINT option);
+SQLRETURN librdf_virtuoso_free_handle(SQLSMALLINT type, SQLHANDLE handle);
+SQLRETURN librdf_virtuoso_end_tran(SQLSMALLINT type, SQLHANDLE handle, SQLSMALLINT completion);
+SQLRETURN librdf_virtuoso_disconnect(SQLHDBC hdbc);
+
+#define SQLDriverConnect(hdbc, window, in, in_length, out, out_size, out_length, completion) \
+  librdf_virtuoso_driver_connect(hdbc, window, in, in_length, out, out_size, out_length, completion)
+#define SQLSetConnectAttr(hdbc, attribute, value, length) \
+  librdf_virtuoso_set_connect_attr(hdbc, attribute, value, length)
+#define SQLExecDirect(hstmt, text, length) \
+  librdf_virtuoso_exec_direct(hstmt, text, length)
+#define SQLFetch(hstmt) librdf_virtuoso_fetch(hstmt)
+#define SQLCloseCursor(hstmt) librdf_virtuoso_close_cursor(hstmt)
+#define SQLFreeStmt(hstmt, option) librdf_virtuoso_free_stmt(hstmt, option)
+#define SQLFreeHandle(type, handle) librdf_virtuoso_free_handle(type, handle)
+#define SQLEndTran(type, handle, completion) \
+  librdf_virtuoso_end_tran(type, handle, completion)
+#define SQLDisconnect(hdbc) librdf_virtuoso_disconnect(hdbc)
+#endif
 
 
 void librdf_virtuoso_odbc_errors(const char *where, librdf_world *world,

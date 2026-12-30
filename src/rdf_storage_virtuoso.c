@@ -116,6 +116,170 @@ void librdf_storage_module_register_factory(librdf_world *world);
 #endif
 
 
+#ifdef SIGPIPE
+/*
+ * Virtuoso's driver writes to the server in many calls, even in those that
+ * free a statement or close a connection.  If the server is gone, this raises
+ * SIGPIPE, which by default ends the program.  The functions below hold the
+ * signal back during a call and then discard it.  The internal header makes
+ * all calls use them.  (SQLFetch)() is the function of the ODBC library.
+ *
+ * Linux sends the signal to the thread that writes.  macOS sends it to the
+ * whole program, so another thread can still get it there.
+ */
+
+typedef struct {
+  sigset_t mask;
+  int failed;
+  int pending;
+} librdf_virtuoso_sigpipe;
+
+
+/* An older glibc has pthread_sigmask() only in libpthread.  On Linux, this
+ * also changes only the mask of the thread that calls it. */
+#ifndef HAVE_PTHREAD_SIGMASK
+#define pthread_sigmask sigprocmask
+#endif
+
+
+static int
+librdf_virtuoso_sigpipe_pending(void)
+{
+  sigset_t pending;
+
+  return !sigpending(&pending) && sigismember(&pending, SIGPIPE) == 1;
+}
+
+
+static void
+librdf_virtuoso_hold_sigpipe(librdf_virtuoso_sigpipe* held)
+{
+  sigset_t set;
+
+  sigemptyset(&set);
+  sigaddset(&set, SIGPIPE);
+  held->failed = pthread_sigmask(SIG_BLOCK, &set, &held->mask);
+  /* The program can have one waiting only if it blocks the signal itself */
+  held->pending = !held->failed && sigismember(&held->mask, SIGPIPE) == 1 &&
+                  librdf_virtuoso_sigpipe_pending();
+}
+
+
+static void
+librdf_virtuoso_release_sigpipe(librdf_virtuoso_sigpipe* held)
+{
+  if(held->failed)
+    return;
+
+  if(!held->pending && librdf_virtuoso_sigpipe_pending()) {
+    sigset_t set;
+#ifdef HAVE_SIGTIMEDWAIT
+    struct timespec no_time = { 0, 0 };
+#else
+    int sig;
+#endif
+
+    sigemptyset(&set);
+    sigaddset(&set, SIGPIPE);
+    /* This can be one that was sent to the whole program.  That has to stay,
+     * and another thread can take it at any time.  So send one to this thread.
+     * On Linux, it becomes one with that of the driver, and is taken before
+     * the other.  On macOS, all of them become one, so the other is lost. */
+    raise(SIGPIPE);
+    /* If another thread just made the program ignore the signal, there can be
+     * none to take.  sigwait() then does not return, but some systems, such as
+     * macOS, do not have sigtimedwait(). */
+#ifdef HAVE_SIGTIMEDWAIT
+    sigtimedwait(&set, NULL, &no_time);
+#else
+    sigwait(&set, &sig);
+#endif
+  }
+  pthread_sigmask(SIG_SETMASK, &held->mask, NULL);
+}
+
+
+#define LIBRDF_VIRTUOSO_WITHOUT_SIGPIPE(call) \
+  librdf_virtuoso_sigpipe held; \
+  SQLRETURN rc; \
+  librdf_virtuoso_hold_sigpipe(&held); \
+  rc = call; \
+  librdf_virtuoso_release_sigpipe(&held); \
+  return rc
+
+
+SQLRETURN
+librdf_virtuoso_driver_connect(SQLHDBC hdbc, SQLHWND window, SQLCHAR* in,
+                               SQLSMALLINT in_length, SQLCHAR* out,
+                               SQLSMALLINT out_size, SQLSMALLINT* out_length,
+                               SQLUSMALLINT completion)
+{
+  LIBRDF_VIRTUOSO_WITHOUT_SIGPIPE((SQLDriverConnect)(hdbc, window, in,
+                                                     in_length, out, out_size,
+                                                     out_length, completion));
+}
+
+
+SQLRETURN
+librdf_virtuoso_set_connect_attr(SQLHDBC hdbc, SQLINTEGER attribute,
+                                 SQLPOINTER value, SQLINTEGER length)
+{
+  LIBRDF_VIRTUOSO_WITHOUT_SIGPIPE((SQLSetConnectAttr)(hdbc, attribute, value,
+                                                      length));
+}
+
+
+SQLRETURN
+librdf_virtuoso_exec_direct(SQLHSTMT hstmt, SQLCHAR* text, SQLINTEGER length)
+{
+  LIBRDF_VIRTUOSO_WITHOUT_SIGPIPE((SQLExecDirect)(hstmt, text, length));
+}
+
+
+SQLRETURN
+librdf_virtuoso_fetch(SQLHSTMT hstmt)
+{
+  LIBRDF_VIRTUOSO_WITHOUT_SIGPIPE((SQLFetch)(hstmt));
+}
+
+
+SQLRETURN
+librdf_virtuoso_close_cursor(SQLHSTMT hstmt)
+{
+  LIBRDF_VIRTUOSO_WITHOUT_SIGPIPE((SQLCloseCursor)(hstmt));
+}
+
+
+SQLRETURN
+librdf_virtuoso_free_stmt(SQLHSTMT hstmt, SQLUSMALLINT option)
+{
+  LIBRDF_VIRTUOSO_WITHOUT_SIGPIPE((SQLFreeStmt)(hstmt, option));
+}
+
+
+SQLRETURN
+librdf_virtuoso_free_handle(SQLSMALLINT type, SQLHANDLE handle)
+{
+  LIBRDF_VIRTUOSO_WITHOUT_SIGPIPE((SQLFreeHandle)(type, handle));
+}
+
+
+SQLRETURN
+librdf_virtuoso_end_tran(SQLSMALLINT type, SQLHANDLE handle,
+                         SQLSMALLINT completion)
+{
+  LIBRDF_VIRTUOSO_WITHOUT_SIGPIPE((SQLEndTran)(type, handle, completion));
+}
+
+
+SQLRETURN
+librdf_virtuoso_disconnect(SQLHDBC hdbc)
+{
+  LIBRDF_VIRTUOSO_WITHOUT_SIGPIPE((SQLDisconnect)(hdbc));
+}
+#endif
+
+
 /*
  * Report any pending Virtuoso SQL errors to redland error logging mechanism
  */
@@ -167,7 +331,7 @@ librdf_virtuoso_odbc_errors(const char *where, librdf_world *world,
        !strcmp(code, "08007") || !strcmp(code, "08003") || !strcmp(code, "25S01") ||
        !strcmp(code, "HY117") || !strcmp(code, "HYT01") ||
        !strncmp(msg, "CL066:", 6))
-      connection->broken = connection->lost = ended = 1;
+      connection->broken = ended = 1;
 
     if(!connection->quiet || (connection->quiet == 1 && ended))
       librdf_log(world, 0, LIBRDF_LOG_ERROR, facility, NULL,
@@ -1087,7 +1251,6 @@ librdf_storage_virtuoso_close_connection(librdf_storage* storage,
       return;
     }
     connection->hdbc = NULL;
-    connection->lost = 0;
   }
 
   if(connection->henv) {
@@ -1408,12 +1571,6 @@ librdf_storage_virtuoso_drop_connection_user(librdf_storage* storage,
                                              librdf_storage_virtuoso_connection *connection)
 {
   if(--connection->usage > 0)
-    return;
-
-  /* The driver writes to the server to close it.  If that is gone, this
-   * raises SIGPIPE, which by default ends the program.  Do that in the next
-   * use of the pool, so that the caller gets the failure first. */
-  if(connection->lost)
     return;
 
   if(connection->broken || connection->retired)
@@ -2507,14 +2664,11 @@ bad_count:
              "Expected one non-negative Virtuoso count");
 
 end:
-  /* This can write to the server too, so not if that is gone */
-  if(!LIBRDF_VIRTUOSO_CONNECTION_OF(handle)->lost) {
-    rc = SQLFreeStmt(handle->hstmt, SQL_CLOSE);
-    if(!SQL_SUCCEEDED(rc)) {
-      LIBRDF_VIRTUOSO_CONNECTION_OF(handle)->broken = 1;
-      rdf_virtuoso_ODBC_Errors("SQLFreeStmt(SQL_CLOSE)", storage->world, handle);
-      ret = -1;
-    }
+  rc = SQLFreeStmt(handle->hstmt, SQL_CLOSE);
+  if(!SQL_SUCCEEDED(rc)) {
+    LIBRDF_VIRTUOSO_CONNECTION_OF(handle)->broken = 1;
+    rdf_virtuoso_ODBC_Errors("SQLFreeStmt(SQL_CLOSE)", storage->world, handle);
+    ret = -1;
   }
   rc = SQLFreeStmt(handle->hstmt, SQL_RESET_PARAMS);
   if(!SQL_SUCCEEDED(rc)) {
@@ -4354,7 +4508,7 @@ librdf_storage_virtuoso_transaction_end(librdf_storage* storage,
     ret = 1;
 
     /* Turning autocommit on commits any open work, so it must be undone */
-    if(completion == SQL_COMMIT && !handle->lost) {
+    if(completion == SQL_COMMIT) {
       rc = SQLEndTran(SQL_HANDLE_DBC, handle->hdbc, SQL_ROLLBACK);
       if(!SQL_SUCCEEDED(rc))
         librdf_virtuoso_odbc_errors("SQLEndTran(hdbc,ROLLBACK)", storage->world,
@@ -4380,7 +4534,7 @@ librdf_storage_virtuoso_transaction_end(librdf_storage* storage,
                                                            SQL_AUTOCOMMIT_ON);
 
   /* Retire a bad session even if a result still references its pool slot. */
-  if(handle->broken && !handle->lost && handle->usage > 1)
+  if(handle->broken && handle->usage > 1)
     librdf_storage_virtuoso_close_connection(storage, handle);
 
   librdf_storage_virtuoso_drop_connection_user(storage, handle);

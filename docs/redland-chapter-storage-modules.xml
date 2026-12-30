@@ -628,10 +628,12 @@ with a handle ignores the handle.
   with a rollback.  If the connection fails during commit, the outcome can
   be unknown.</para>
   <para>If the server has gone away, an operation fails, and the next one
-  outside that transaction connects again.  To close the old connection,
-  Virtuoso's driver writes to it, which raises <literal>SIGPIPE</literal> on
-  Unix.  This ends the program, unless it ignores or handles that
-  signal.</para></listitem>
+  outside that transaction connects again.  On Unix, Virtuoso's driver raises
+  <literal>SIGPIPE</literal> when it writes to a connection that is gone,
+  which by default ends the program.  Redland discards the signals that its
+  own calls to the driver raise, so a program does not have to ignore them.
+  Only on macOS, a program with several threads still has to, as another
+  thread can get the signal there.</para></listitem>
   <listitem><para>Clearing a graph in a transaction removes the triples
   that the transaction can see.  At the default isolation level of
   Virtuoso 7, it does not wait for transactions that only add triples to
