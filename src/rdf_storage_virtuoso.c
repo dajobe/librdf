@@ -1202,10 +1202,40 @@ librdf_storage_virtuoso_init_connections(librdf_storage* storage)
 
 
 /*
+ * librdf_storage_virtuoso_connection_lost:
+ * @connection: the connection
+ *
+ * INTERNAL - Check if the driver found that the server is gone
+ *
+ * It finds that only when it uses the connection.
+ *
+ * Return value: non-zero if so
+ **/
+static int
+librdf_storage_virtuoso_connection_lost(librdf_storage_virtuoso_connection* connection)
+{
+#ifdef SQL_ATTR_CONNECTION_DEAD
+  /* A driver may write a value as wide as SQLULEN, or only part of one */
+  SQLULEN dead = 0;
+
+  return connection->hdbc &&
+         SQL_SUCCEEDED(SQLGetConnectAttr(connection->hdbc,
+                                         SQL_ATTR_CONNECTION_DEAD, &dead,
+                                         SQL_IS_UINTEGER, NULL)) && dead;
+#else
+  return 0;
+#endif
+}
+
+
+/*
  * librdf_storage_virtuoso_close_connection:
  * @connection: the connection
  *
  * INTERNAL - Close a connection. Its slot is reusable after the last release.
+ *
+ * If the server is gone, this also closes the other connections that are not
+ * in use.  Otherwise each of them would fail once after it is back.
  *
  * Return value: None.
  **/
@@ -1216,9 +1246,23 @@ librdf_storage_virtuoso_close_connection(librdf_storage* storage,
   SQLRETURN rc;
   librdf_storage_virtuoso_connection* statement;
 
+  if(librdf_storage_virtuoso_connection_lost(connection)) {
+    librdf_storage_virtuoso_instance* context;
+    int i;
+
+    /* Closing the others must not close this one again */
+    if(VIRTUOSO_CONNECTION_OPEN == connection->status)
+      connection->status = VIRTUOSO_CONNECTION_BUSY;
+
+    context = (librdf_storage_virtuoso_instance*)storage->instance;
+    for(i = 0; i < context->connections_count; i++) {
+      if(VIRTUOSO_CONNECTION_OPEN == context->connections[i]->status)
+        librdf_storage_virtuoso_close_connection(storage, context->connections[i]);
+    }
+  }
+
   /* The users of these find out from the broken flag of the connection */
-  for(statement = connection->statements; statement;
-      statement = statement->next) {
+  for(statement = connection->statements; statement; statement = statement->next) {
     if(statement->hstmt)
       SQLFreeHandle(SQL_HANDLE_STMT, statement->hstmt);
     statement->hstmt = NULL;
@@ -1300,8 +1344,10 @@ librdf_storage_virtuoso_finish_connections(librdf_storage* storage)
 #endif
       librdf_storage_virtuoso_close_connection(storage, context->connections[i]);
     }
-    LIBRDF_FREE(librdf_storage_virtuoso_connection*, context->connections[i]);
   }
+  /* Closing one can also use the others */
+  for(i = 0; i < context->connections_count; i++)
+    LIBRDF_FREE(librdf_storage_virtuoso_connection*, context->connections[i]);
   /* Free structure and reset */
   if(context->connections_count) {
     LIBRDF_FREE(librdf_storage_virtuoso_connection**, context->connections);
@@ -1573,7 +1619,9 @@ librdf_storage_virtuoso_drop_connection_user(librdf_storage* storage,
   if(--connection->usage > 0)
     return;
 
-  if(connection->broken || connection->retired)
+  /* Closing a cursor finds out that the server is gone, but does not fail */
+  if(connection->broken || connection->retired ||
+     librdf_storage_virtuoso_connection_lost(connection))
     librdf_storage_virtuoso_close_connection(storage, connection);
   else
     connection->status = VIRTUOSO_CONNECTION_OPEN;
