@@ -168,6 +168,9 @@ static u64 librdf_storage_postgresql_node_hash(librdf_storage* storage,
 static int librdf_storage_postgresql_context_add_statement_helper(librdf_storage* storage,
                                                                   u64 ctxt,
                                                                   librdf_statement* statement);
+static int librdf_storage_postgresql_contains_statement_helper(librdf_storage* storage,
+                                                               const u64 *ctxt,
+                                                               librdf_statement* statement);
 static int librdf_storage_postgresql_find_statements_in_context_augment_query(char **query, const char *addition);
 
 /* methods for stream of statements */
@@ -942,10 +945,6 @@ static int
 librdf_storage_postgresql_add_statement(librdf_storage* storage,
                                    librdf_statement* statement)
 {
-  /* Do not add duplicate statements */
-  if(librdf_storage_postgresql_contains_statement(storage, statement))
-    return 0;
-
   return librdf_storage_postgresql_context_add_statement_helper(storage, 0,
                                                            statement);
 }
@@ -1285,10 +1284,6 @@ librdf_storage_postgresql_context_add_statements(librdf_storage* storage,
 
   while(!helper && !librdf_stream_end(statement_stream)) {
     librdf_statement* statement=librdf_stream_get_object(statement_stream);
-    if(librdf_storage_postgresql_contains_statement(storage, statement)) {
-      librdf_stream_next(statement_stream);
-      continue;
-    }
 
     helper=librdf_storage_postgresql_context_add_statement_helper(storage, ctxt,
                                                              statement);
@@ -1354,6 +1349,11 @@ librdf_storage_postgresql_context_add_statement_helper(librdf_storage* storage,
   LIBRDF_ASSERT_OBJECT_POINTER_RETURN_VALUE(storage, librdf_storage, 1);
   LIBRDF_ASSERT_OBJECT_POINTER_RETURN_VALUE(statement, librdf_statement, 1);
 
+  /* Single and streamed additions use the same destination graph. */
+  if(librdf_storage_postgresql_contains_statement_helper(storage, &ctxt,
+                                                         statement))
+    return 0;
+
   /* Get postgresql connection handle */
   if ((handle=librdf_storage_postgresql_get_handle(storage))) {
 
@@ -1408,8 +1408,29 @@ static int
 librdf_storage_postgresql_contains_statement(librdf_storage* storage,
                                              librdf_statement* statement)
 {
+  return librdf_storage_postgresql_contains_statement_helper(storage, NULL,
+                                                             statement);
+}
+
+
+/*
+ * librdf_storage_postgresql_contains_statement_helper:
+ * @storage: the storage
+ * @ctxt: pointer to context hash (0 for no context) or NULL for any context
+ * @statement: a complete statement
+ *
+ * INTERNAL - Test if a statement is present in one context or in any context
+ *
+ * Return value: Non-zero if the statement is present.
+ **/
+static int
+librdf_storage_postgresql_contains_statement_helper(librdf_storage* storage,
+                                                    const u64 *ctxt,
+                                                    librdf_statement* statement)
+{
   librdf_storage_postgresql_instance* context = (librdf_storage_postgresql_instance*)storage->instance;
   char find_statement[]="SELECT 1 FROM Statements" UINT64_T_FMT " WHERE Subject=" UINT64_T_FMT " AND Predicate=" UINT64_T_FMT " AND Object=" UINT64_T_FMT " limit 1";
+  char find_statement_in_context[]="SELECT 1 FROM Statements" UINT64_T_FMT " WHERE Subject=" UINT64_T_FMT " AND Predicate=" UINT64_T_FMT " AND Object=" UINT64_T_FMT " AND Context=" UINT64_T_FMT " limit 1";
   u64 subject, predicate, object;
   PGconn *handle;
   int status = 0;
@@ -1430,12 +1451,16 @@ librdf_storage_postgresql_contains_statement(librdf_storage* storage,
 
     if(subject && predicate && object) {
       char *query;
-      size_t len = strlen(find_statement)+(20*4)+1;
+      size_t len = strlen(find_statement_in_context)+(20*5)+1;
       query = LIBRDF_MALLOC(char*, len);
       if(query) {
         PGresult *res;
-        snprintf(query, len, find_statement, context->model,
-                 subject, predicate, object);
+        if(ctxt)
+          snprintf(query, len, find_statement_in_context, context->model,
+                   subject, predicate, object, *ctxt);
+        else
+          snprintf(query, len, find_statement, context->model,
+                   subject, predicate, object);
         if((res=PQexec(handle, query))) {
           if(PQresultStatus(res) == PGRES_TUPLES_OK) {
             if(PQntuples(res)) {
