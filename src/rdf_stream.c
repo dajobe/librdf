@@ -100,6 +100,9 @@ librdf_new_stream(librdf_world *world,
 {
   librdf_stream* new_stream;
   
+  if(!world)
+    return NULL;
+
   librdf_world_open(world);
 
   new_stream = LIBRDF_CALLOC(librdf_stream*, 1, sizeof(*new_stream));
@@ -292,7 +295,7 @@ librdf_stream_next(librdf_stream* stream)
 librdf_statement*
 librdf_stream_get_object(librdf_stream* stream) 
 {
-  if(stream->is_finished)
+  if(!stream || stream->is_finished)
     return NULL;
 
   return librdf_stream_update_current_statement(stream);
@@ -315,7 +318,7 @@ librdf_stream_get_object(librdf_stream* stream)
 librdf_node*
 librdf_stream_get_context2(librdf_stream* stream) 
 {
-  if(stream->is_finished)
+  if(!stream || stream->is_finished)
     return NULL;
 
   /* Update current statement only if we are not already in the middle of the
@@ -723,6 +726,9 @@ librdf_new_empty_stream(librdf_world *world)
 {
   librdf_stream* new_stream;
   
+  if(!world)
+    return NULL;
+
   librdf_world_open(world);
 
   new_stream = LIBRDF_CALLOC(librdf_stream*, 1, sizeof(*new_stream));

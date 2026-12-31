@@ -94,6 +94,9 @@ librdf_new_list(librdf_world *world)
 {
   librdf_list* new_list;
   
+  if(!world)
+    return NULL;
+
   librdf_world_open(world);
 
   new_list = LIBRDF_CALLOC(librdf_list*, 1, sizeof(*new_list));

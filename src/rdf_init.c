@@ -306,7 +306,7 @@ librdf_world_open(librdf_world *world)
   /* A flag, not a count: this is called at the start of most
    * operations and a count would wrap around to 0 in a long run
    */
-  if(world->opened)
+  if(!world || world->opened)
     return;
   world->opened = 1;
 
@@ -742,6 +742,56 @@ int main(int argc, char *argv[]);
 
 static int log_count = 0;
 
+/* These checks must also work when built with --disable-assertions. */
+static int
+test_null_arguments(librdf_world *world)
+{
+  const unsigned char *text = (const unsigned char*)"http://example.org/";
+
+  librdf_digest_init(NULL);
+  librdf_digest_update(NULL, text, 1);
+  librdf_digest_update_string(NULL, text);
+  librdf_digest_final(NULL);
+
+  if(librdf_digest_to_string(NULL) ||
+     librdf_parser_get_accept_header(NULL) ||
+     librdf_parser_get_namespaces_seen_prefix(NULL, 0) ||
+     librdf_parser_get_namespaces_seen_uri(NULL, 0) ||
+     librdf_parser_get_namespaces_seen_count(NULL) ||
+     librdf_iterator_get_object(NULL) || librdf_iterator_get_context(NULL) ||
+     librdf_stream_get_object(NULL) || librdf_stream_get_context2(NULL) ||
+     librdf_node_get_literal_value_datatype_uri(NULL) ||
+     librdf_node_get_blank_identifier(NULL) ||
+     librdf_node_is_resource(NULL) || librdf_node_is_literal(NULL) ||
+     librdf_node_is_blank(NULL))
+    return 1;
+
+  if(!librdf_model_load(NULL, NULL, NULL, NULL, NULL) ||
+     librdf_model_to_string(NULL, NULL, NULL, NULL, NULL) ||
+     !librdf_model_transaction_start(NULL) ||
+     !librdf_model_transaction_start_with_handle(NULL, NULL) ||
+     !librdf_model_transaction_commit(NULL) ||
+     !librdf_model_transaction_rollback(NULL) ||
+     librdf_model_transaction_get_handle(NULL) ||
+     librdf_query_get_limit(NULL) >= 0 || !librdf_query_set_limit(NULL, 1) ||
+     librdf_query_get_offset(NULL) >= 0 || !librdf_query_set_offset(NULL, 1))
+    return 1;
+
+  return librdf_new_query(world, "sparql", NULL, NULL, NULL) ||
+         librdf_new_query(NULL, "sparql", NULL, text, NULL) ||
+         librdf_new_uri(NULL, text) || librdf_new_uri2(NULL, text, 1) ||
+         librdf_new_uri_from_filename(NULL, "test") ||
+         librdf_new_statement(NULL) || librdf_new_digest(NULL, NULL) ||
+         librdf_new_node(NULL) || librdf_new_node_from_uri_string(NULL, text) ||
+         librdf_new_node_from_literal(NULL, text, NULL, 0) ||
+         librdf_new_hash(NULL, NULL) || librdf_new_empty_iterator(NULL) ||
+         librdf_new_empty_stream(NULL) ||
+         librdf_new_storage(NULL, "memory", NULL, NULL) ||
+         librdf_new_model(NULL, NULL, NULL) ||
+         librdf_new_parser(NULL, NULL, NULL, NULL) ||
+         librdf_new_serializer(NULL, NULL, NULL, NULL);
+}
+
 static int
 count_log_handler(void *user_data, librdf_log_message *message)
 {
@@ -802,6 +852,12 @@ main(int argc, char *argv[])
   }
 
   librdf_world_open(world);
+
+  if(test_null_arguments(world)) {
+    fprintf(stderr, "%s: Unexpected result for a NULL argument\n", program);
+    librdf_free_world(world);
+    return 1;
+  }
 
   fprintf(stdout, "%s: Generating an identifier\n", program);
   id = librdf_world_get_genid(world);

@@ -348,6 +348,9 @@ librdf_new_query(librdf_world *world,
 {
   librdf_query_factory* factory;
 
+  if(!world || !query_string)
+    return NULL;
+
   librdf_world_open(world);
 
   factory=librdf_get_query_factory(world, name, uri);
@@ -441,6 +444,9 @@ librdf_new_query_from_factory(librdf_world *world,
                               librdf_uri *base_uri)
 {
   librdf_query* query;
+
+  if(!world || !query_string)
+    return NULL;
 
   librdf_world_open(world);
 
@@ -579,7 +585,7 @@ librdf_query_execute(librdf_query* query, librdf_model* model)
 int
 librdf_query_get_limit(librdf_query *query)
 {
-  if(query->factory->get_limit)
+  if(query && query->factory->get_limit)
     return query->factory->get_limit(query);
   
   return -1;
@@ -600,7 +606,7 @@ librdf_query_get_limit(librdf_query *query)
 int
 librdf_query_set_limit(librdf_query *query, int limit)
 {
-  if(query->factory->set_limit) {
+  if(query && query->factory->set_limit) {
     query->factory->set_limit(query, limit);
     return 0;
   }
@@ -622,7 +628,7 @@ librdf_query_set_limit(librdf_query *query, int limit)
 int
 librdf_query_get_offset(librdf_query *query)
 {
-  if(query->factory->get_offset)
+  if(query && query->factory->get_offset)
     return query->factory->get_offset(query);
   
   return -1;
@@ -643,7 +649,7 @@ librdf_query_get_offset(librdf_query *query)
 int
 librdf_query_set_offset(librdf_query *query, int offset)
 {
-  if(query->factory->set_offset) {
+  if(query && query->factory->set_offset) {
     query->factory->set_offset(query, offset);
     return 0;
   }

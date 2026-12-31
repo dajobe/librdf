@@ -74,6 +74,9 @@ librdf_statement_encode_parts_internal(librdf_statement* statement,
 librdf_statement*
 librdf_new_statement(librdf_world *world) 
 {
+  if(!world)
+    return NULL;
+
   librdf_world_open(world);
 
   return raptor_new_statement(world->raptor_world_ptr);
@@ -173,6 +176,13 @@ librdf_new_statement_from_nodes(librdf_world *world,
                                 librdf_node* predicate,
                                 librdf_node* object)
 {
+  if(!world) {
+    librdf_free_node(subject);
+    librdf_free_node(predicate);
+    librdf_free_node(object);
+    return NULL;
+  }
+
   librdf_world_open(world);
 
   return raptor_new_statement_from_nodes(world->raptor_world_ptr,

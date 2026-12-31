@@ -363,6 +363,9 @@ librdf_new_hash(librdf_world *world, const char* name)
 {
   librdf_hash_factory *factory;
 
+  if(!world)
+    return NULL;
+
   librdf_world_open(world);
 
   factory=librdf_get_hash_factory(world, name);
@@ -432,6 +435,9 @@ librdf_new_hash_from_string(librdf_world *world, const char *name,
 {
   librdf_hash* hash;
 
+  if(!world)
+    return NULL;
+
   librdf_world_open(world);
 
   hash=librdf_new_hash(world, name);
@@ -462,6 +468,9 @@ librdf_new_hash_from_array_of_strings(librdf_world *world, const char *name,
                                       const char **array)
 {
   librdf_hash* hash;
+
+  if(!world)
+    return NULL;
 
   librdf_world_open(world);
 

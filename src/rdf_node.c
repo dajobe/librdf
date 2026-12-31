@@ -96,7 +96,8 @@ librdf_finish_node(librdf_world* world)
 librdf_node*
 librdf_new_node(librdf_world *world)
 {
-  LIBRDF_ASSERT_OBJECT_POINTER_RETURN_VALUE(world, librdf_world, NULL);
+  if(!world)
+    return NULL;
 
   librdf_world_open(world);
 
@@ -117,7 +118,8 @@ librdf_node*
 librdf_new_node_from_uri_string(librdf_world *world,
                                 const unsigned char *uri_string)
 {
-  LIBRDF_ASSERT_OBJECT_POINTER_RETURN_VALUE(world, librdf_world, NULL);
+  if(!world)
+    return NULL;
 
   librdf_world_open(world);
 
@@ -140,7 +142,8 @@ librdf_new_node_from_counted_uri_string(librdf_world *world,
                                         const unsigned char *uri_string,
                                         size_t len) 
 {
-  LIBRDF_ASSERT_OBJECT_POINTER_RETURN_VALUE(world, librdf_world, NULL);
+  if(!world)
+    return NULL;
 
   librdf_world_open(world);
 
@@ -163,7 +166,8 @@ librdf_new_node_from_counted_uri_string(librdf_world *world,
 librdf_node*
 librdf_new_node_from_uri(librdf_world *world, librdf_uri *uri)
 {
-  LIBRDF_ASSERT_OBJECT_POINTER_RETURN_VALUE(world, librdf_world, NULL);
+  if(!world)
+    return NULL;
 
   librdf_world_open(world);
 
@@ -189,7 +193,8 @@ librdf_new_node_from_uri_local_name(librdf_world *world,
   raptor_uri *new_uri;
   librdf_node* node;
 
-  LIBRDF_ASSERT_OBJECT_POINTER_RETURN_VALUE(world, librdf_world, NULL);
+  if(!world)
+    return NULL;
 
   librdf_world_open(world);
 
@@ -227,7 +232,8 @@ librdf_new_node_from_normalised_uri_string(librdf_world *world,
   librdf_uri* new_uri;
   librdf_node* node;
 
-  LIBRDF_ASSERT_OBJECT_POINTER_RETURN_VALUE(world, librdf_world, NULL);
+  if(!world)
+    return NULL;
   
   librdf_world_open(world);
 
@@ -363,7 +369,8 @@ librdf_new_node_from_literal(librdf_world *world,
   librdf_uri* datatype_uri;
   librdf_node* n;
   
-  LIBRDF_ASSERT_OBJECT_POINTER_RETURN_VALUE(world, librdf_world, NULL);
+  if(!world)
+    return NULL;
   
   librdf_world_open(world);
 
@@ -399,7 +406,8 @@ librdf_new_node_from_typed_literal(librdf_world *world,
 {
   librdf_node* n;
 
-  LIBRDF_ASSERT_OBJECT_POINTER_RETURN_VALUE(world, librdf_world, NULL);
+  if(!world)
+    return NULL;
   
   librdf_world_open(world);
 
@@ -439,7 +447,8 @@ librdf_new_node_from_typed_counted_literal(librdf_world *world,
 {
   librdf_node* n;
 
-  LIBRDF_ASSERT_OBJECT_POINTER_RETURN_VALUE(world, librdf_world, NULL);
+  if(!world)
+    return NULL;
   
   librdf_world_open(world);
 
@@ -470,7 +479,8 @@ librdf_new_node_from_counted_blank_identifier(librdf_world *world,
                                               const unsigned char *identifier,
                                               size_t identifier_len)
 {
-  LIBRDF_ASSERT_OBJECT_POINTER_RETURN_VALUE(world, librdf_world, NULL);
+  if(!world)
+    return NULL;
   
   librdf_world_open(world);
 
@@ -498,7 +508,8 @@ librdf_new_node_from_blank_identifier(librdf_world *world,
   const unsigned char *blank = identifier;
   librdf_node* node = NULL;
   
-  LIBRDF_ASSERT_OBJECT_POINTER_RETURN_VALUE(world, librdf_world, NULL);
+  if(!world)
+    return NULL;
   
   librdf_world_open(world);
 
@@ -743,7 +754,7 @@ librdf_node_get_literal_value_is_wf_xml(librdf_node *node)
 librdf_uri*
 librdf_node_get_literal_value_datatype_uri(librdf_node *node)
 {
-  if(node->type != RAPTOR_TERM_TYPE_LITERAL)
+  if(!node || node->type != RAPTOR_TERM_TYPE_LITERAL)
     return NULL;
   
   return node->value.literal.datatype;
@@ -788,6 +799,9 @@ librdf_node_get_li_ordinal(librdf_node *node)
 unsigned char*
 librdf_node_get_blank_identifier(librdf_node *node)
 {
+  if(!node || node->type != RAPTOR_TERM_TYPE_BLANK)
+    return NULL;
+
   return node->value.blank.string;
 }
 
@@ -821,6 +835,9 @@ librdf_node_get_counted_blank_identifier(librdf_node* node, size_t* len_p)
 int
 librdf_node_is_resource(librdf_node *node)
 {
+  if(!node)
+    return 0;
+
   return (node->type == RAPTOR_TERM_TYPE_URI);
 }
 
@@ -836,6 +853,9 @@ librdf_node_is_resource(librdf_node *node)
 int
 librdf_node_is_literal(librdf_node *node)
 {
+  if(!node)
+    return 0;
+
   return (node->type == RAPTOR_TERM_TYPE_LITERAL);
 }
 
@@ -851,6 +871,9 @@ librdf_node_is_literal(librdf_node *node)
 int
 librdf_node_is_blank(librdf_node *node)
 {
+  if(!node)
+    return 0;
+
   return (node->type == RAPTOR_TERM_TYPE_BLANK);
 }
 

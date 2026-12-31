@@ -385,6 +385,9 @@ librdf_new_serializer(librdf_world *world,
 {
   librdf_serializer_factory* factory;
 
+  if(!world)
+    return NULL;
+
   librdf_world_open(world);
 
   factory = librdf_get_serializer_factory(world, name, mime_type, type_uri);
@@ -423,6 +426,9 @@ librdf_new_serializer_from_factory(librdf_world *world,
                                    librdf_serializer_factory *factory)
 {
   librdf_serializer* d;
+
+  if(!world)
+    return NULL;
 
   librdf_world_open(world);
 

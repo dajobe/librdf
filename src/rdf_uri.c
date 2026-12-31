@@ -110,6 +110,9 @@ librdf_new_uri2(librdf_world *world,
                 const unsigned char *uri_string,
                 size_t length)
 {
+  if(!world)
+    return NULL;
+
   return raptor_new_uri_from_counted_string(world->raptor_world_ptr,
                                             uri_string, length);
 }
@@ -131,6 +134,9 @@ librdf_uri*
 librdf_new_uri(librdf_world *world, 
                const unsigned char *uri_string)
 {
+  if(!world)
+    return NULL;
+
   librdf_world_open(world);
 
   if(!uri_string || !*uri_string)
@@ -292,6 +298,9 @@ librdf_uri*
 librdf_new_uri_from_filename(librdf_world* world, const char *filename) {
   librdf_uri* new_uri;
   unsigned char *uri_string;
+
+  if(!world)
+    return NULL;
 
   librdf_world_open(world);
 

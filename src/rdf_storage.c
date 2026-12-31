@@ -539,6 +539,9 @@ librdf_new_storage(librdf_world *world,
   librdf_storage_factory* factory;
   librdf_hash* options_hash;
   
+  if(!world)
+    return NULL;
+
   librdf_world_open(world);
 
   factory = librdf_get_storage_factory(world, storage_name);
@@ -589,6 +592,9 @@ librdf_new_storage_with_options(librdf_world *world,
   librdf_storage_factory* factory;
   librdf_hash* options_hash;
   
+  if(!world)
+    return NULL;
+
   librdf_world_open(world);
 
   factory = librdf_get_storage_factory(world, storage_name);
@@ -697,6 +703,12 @@ librdf_new_storage_from_factory(librdf_world *world,
                                 librdf_hash* options)
 {
   librdf_storage* storage;
+
+  if(!world) {
+    if(options)
+      librdf_free_hash(options);
+    return NULL;
+  }
 
   librdf_world_open(world);
 

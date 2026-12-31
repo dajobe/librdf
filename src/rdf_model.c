@@ -304,6 +304,9 @@ librdf_new_model (librdf_world *world,
   librdf_hash* options_hash;
   librdf_model *model;
 
+  if(!world)
+    return NULL;
+
   librdf_world_open(world);
 
   LIBRDF_ASSERT_OBJECT_POINTER_RETURN_VALUE(storage, librdf_storage, NULL);
@@ -345,6 +348,9 @@ librdf_new_model_with_options(librdf_world *world,
   librdf_model *model;
   librdf_uri *uri;
   
+  if(!world)
+    return NULL;
+
   librdf_world_open(world);
 
   LIBRDF_ASSERT_OBJECT_POINTER_RETURN_VALUE(storage, librdf_storage, NULL);
@@ -1732,6 +1738,9 @@ librdf_model_load(librdf_model* model, librdf_uri *uri,
   int rc=0;
   librdf_parser* parser;
 
+  if(!model || !uri)
+    return 1;
+
   if(name && !*name)
     name=NULL;
   if(mime_type && !*mime_type)
@@ -1777,6 +1786,9 @@ librdf_model_to_counted_string(librdf_model* model, librdf_uri *uri,
   unsigned char *string=NULL;
   librdf_serializer* serializer;
   
+  if(!model)
+    return NULL;
+
   if(name && !*name)
     name=NULL;
   if(mime_type && !*mime_type)
@@ -1859,7 +1871,7 @@ librdf_model_contains_context(librdf_model* model, librdf_node* context) {
 int
 librdf_model_transaction_start(librdf_model* model) 
 {
-  if(model->factory->transaction_start)
+  if(model && model->factory->transaction_start)
     return model->factory->transaction_start(model);
   else
     return 1;
@@ -1878,7 +1890,7 @@ librdf_model_transaction_start(librdf_model* model)
 int
 librdf_model_transaction_start_with_handle(librdf_model* model, void* handle)
 {
-  if(model->factory->transaction_start_with_handle)
+  if(model && model->factory->transaction_start_with_handle)
     return model->factory->transaction_start_with_handle(model, handle);
   else
     return 1;
@@ -1896,7 +1908,7 @@ librdf_model_transaction_start_with_handle(librdf_model* model, void* handle)
 int
 librdf_model_transaction_commit(librdf_model* model) 
 {
-  if(model->factory->transaction_commit)
+  if(model && model->factory->transaction_commit)
     return model->factory->transaction_commit(model);
   else
     return 1;
@@ -1914,7 +1926,7 @@ librdf_model_transaction_commit(librdf_model* model)
 int
 librdf_model_transaction_rollback(librdf_model* model) 
 {
-  if(model->factory->transaction_rollback)
+  if(model && model->factory->transaction_rollback)
     return model->factory->transaction_rollback(model);
   else
     return 1;
@@ -1932,7 +1944,7 @@ librdf_model_transaction_rollback(librdf_model* model)
 void*
 librdf_model_transaction_get_handle(librdf_model* model) 
 {
-  if(model->factory->transaction_get_handle)
+  if(model && model->factory->transaction_get_handle)
     return model->factory->transaction_get_handle(model);
   else
     return NULL;

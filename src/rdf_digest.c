@@ -187,6 +187,9 @@ librdf_new_digest(librdf_world *world, const char *name)
 {
   librdf_digest_factory* factory;
   
+  if(!world)
+    return NULL;
+
   librdf_world_open(world);
 
   factory=librdf_get_digest_factory(world, name);
@@ -285,6 +288,9 @@ librdf_free_digest(librdf_digest *digest)
 void
 librdf_digest_init(librdf_digest* digest) 
 {
+  if(!digest)
+    return;
+
   digest->factory->init(digest->context);
 }
 
@@ -302,6 +308,9 @@ void
 librdf_digest_update(librdf_digest* digest, 
                      const unsigned char *buf, size_t length) 
 {
+  if(!digest)
+    return;
+
   digest->factory->update(digest->context, buf, length);
 }
 
@@ -318,6 +327,9 @@ void
 librdf_digest_update_string(librdf_digest* digest, 
                             const unsigned char *string)
 {
+  if(!digest)
+    return;
+
   digest->factory->update(digest->context, string,
                           strlen((const char*)string));
 }
@@ -335,7 +347,10 @@ void
 librdf_digest_final(librdf_digest* digest) 
 {
   void* digest_data;
-  
+
+  if(!digest)
+    return;
+
   digest->factory->final(digest->context);
   
   digest_data=(*(digest->factory->get_digest))(digest->context);
@@ -388,10 +403,16 @@ librdf_digest_get_digest_length(librdf_digest* digest)
 char*
 librdf_digest_to_string(librdf_digest* digest)
 {
-  unsigned char* data = digest->digest;
-  size_t mdlen = digest->factory->digest_length;
+  unsigned char* data;
+  size_t mdlen;
   char* b;
   size_t i;
+
+  if(!digest)
+    return NULL;
+
+  data = digest->digest;
+  mdlen = digest->factory->digest_length;
 
   b = (char *)librdf_alloc_memory(1 + (mdlen<<1));
   if(!b) {

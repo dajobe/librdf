@@ -80,6 +80,9 @@ librdf_new_iterator(librdf_world *world,
 {
   librdf_iterator* new_iterator;
   
+  if(!world)
+    return NULL;
+
   librdf_world_open(world);
 
   new_iterator = LIBRDF_CALLOC(librdf_iterator*, 1,  sizeof(*new_iterator));
@@ -290,7 +293,7 @@ librdf_iterator_next(librdf_iterator* iterator)
 void*
 librdf_iterator_get_object(librdf_iterator* iterator)
 {
-  if(iterator->is_finished)
+  if(!iterator || iterator->is_finished)
     return NULL;
 
   return librdf_iterator_update_current_element(iterator);
@@ -313,7 +316,7 @@ librdf_iterator_get_object(librdf_iterator* iterator)
 void*
 librdf_iterator_get_context(librdf_iterator* iterator) 
 {
-  if(iterator->is_finished)
+  if(!iterator || iterator->is_finished)
     return NULL;
 
   /* Update current element only if we are not already in the middle of the
@@ -438,6 +441,9 @@ librdf_new_empty_iterator(librdf_world *world)
 {
   librdf_iterator* new_iterator;
   
+  if(!world)
+    return NULL;
+
   librdf_world_open(world);
 
   new_iterator = LIBRDF_CALLOC(librdf_iterator*, 1,  sizeof(*new_iterator));

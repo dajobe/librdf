@@ -384,6 +384,9 @@ librdf_new_parser(librdf_world *world,
 {
   librdf_parser_factory* factory;
 
+  if(!world)
+    return NULL;
+
   librdf_world_open(world);
 
   factory = librdf_get_parser_factory(world, name, mime_type, type_uri);
@@ -422,6 +425,9 @@ librdf_new_parser_from_factory(librdf_world *world,
                                librdf_parser_factory *factory)
 {
   librdf_parser* d;
+
+  if(!world)
+    return NULL;
 
   librdf_world_open(world);
 
@@ -869,6 +875,9 @@ librdf_parser_set_feature(librdf_parser* parser, librdf_uri* feature,
 char*
 librdf_parser_get_accept_header(librdf_parser* parser)
 {
+  if(!parser)
+    return NULL;
+
   if(parser->factory->get_accept_header)
     return parser->factory->get_accept_header(parser->context);
   return NULL;
@@ -938,6 +947,9 @@ librdf_parser_guess_name(const char *mime_type,
 const char*
 librdf_parser_get_namespaces_seen_prefix(librdf_parser* parser, int offset)
 {
+  if(!parser)
+    return NULL;
+
   if(parser->factory->get_namespaces_seen_prefix)
     return parser->factory->get_namespaces_seen_prefix(parser->context, offset);
   return NULL;
@@ -956,6 +968,9 @@ librdf_parser_get_namespaces_seen_prefix(librdf_parser* parser, int offset)
 librdf_uri*
 librdf_parser_get_namespaces_seen_uri(librdf_parser* parser, int offset)
 {
+  if(!parser)
+    return NULL;
+
   if(parser->factory->get_namespaces_seen_uri)
     return parser->factory->get_namespaces_seen_uri(parser->context, offset);
   return NULL;
@@ -972,6 +987,9 @@ librdf_parser_get_namespaces_seen_uri(librdf_parser* parser, int offset)
 int
 librdf_parser_get_namespaces_seen_count(librdf_parser* parser)
 {
+  if(!parser)
+    return 0;
+
   if(parser->factory->get_namespaces_seen_count)
     return parser->factory->get_namespaces_seen_count(parser->context);
   return 0;
