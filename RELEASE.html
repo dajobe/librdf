@@ -122,11 +122,19 @@ pre
   <li><a href="https://github.com/dajobe/librdf/issues/33">#33</a>:
   The Virtuoso store leaked its copy of the options and its storage
   instance.</li>
+  <li><a href="https://github.com/dajobe/librdf/issues/34">#34</a>:
+  <code>librdf_query_results_to_file2()</code> used the output filename
+  as the format name.  It now selects the format by MIME type or URI,
+  or uses the default format when neither is supplied.</li>
   <li><a href="https://github.com/dajobe/librdf/issues/36">#36</a>:
   Building with <code>--disable-modular</code> failed.</li>
   <li><a href="https://github.com/dajobe/librdf/issues/37">#37</a>:
   MySQL and PostgreSQL could omit named graphs when listing contexts
   if the store also held triples without a context.</li>
+  <li><a href="https://github.com/dajobe/librdf/issues/38">#38</a>:
+  MySQL could hang when adding a statement stream with
+  <code>bulk='yes'</code>.  The store now accepts the option and uses
+  ordinary inserts without locking the tables.</li>
   <li><a href="https://github.com/dajobe/librdf/issues/39">#39</a>:
   PostgreSQL rejected statement streams when <code>bulk='yes'</code> was
   set.  It now accepts the option and uses ordinary inserts.</li>
@@ -154,6 +162,10 @@ pre
   <li><a href="https://github.com/dajobe/librdf/issues/56">#56</a>:
   Redland.i: librdf_node_get_literal_value_as_latin1() result is never freed
   by the bindings</li>
+  <li><a href="https://github.com/dajobe/librdf/issues/57">#57</a>:
+  <code>librdf_model_add_typed_literal_statement()</code> now takes
+  ownership of the subject and predicate even when the call fails.
+  Some errors previously leaked both nodes.</li>
   <li><a href="https://github.com/dajobe/librdf/issues/59">#59</a>:
   librdf_new_query_from_query() always aborts the process</li>
   <li><a href="https://github.com/dajobe/librdf/issues/61">#61</a>:
@@ -168,10 +180,17 @@ pre
   <li><a href="https://github.com/dajobe/librdf/issues/65">#65</a>:
   <code>rdfproc add-typed</code> used the language argument as the graph
   name and ignored the optional graph argument.</li>
+  <li><a href="https://github.com/dajobe/librdf/issues/66">#66</a>:
+  A triple in another graph could cause <code>FILTER NOT EXISTS</code>
+  to omit a result.  Exact triple lookups now respect the graph selected
+  by <code>GRAPH</code>.</li>
   <li><a href="https://github.com/dajobe/librdf/issues/68">#68</a>:
   <code>rdfproc</code> could crash if it could not create a query results
   formatter or output stream.  It now reports the error and exits with
   status 1.</li>
+  <li><a href="https://github.com/dajobe/librdf/issues/70">#70</a>:
+  Redland now returns 1 to Rasqal for a successful exact triple lookup.
+  Returning -1 could cause Rasqal to repeat the lookup.</li>
 </ul>
 
 <h2>Merged pull requests</h2>
@@ -351,17 +370,20 @@ The documentation no longer lists RDQL as supported.
   <li><a href="https://github.com/dajobe/librdf/issues/48">#48</a>:
   Searching a virtuoso store fails with the ODBC driver from Virtuoso 7.2.8
   or newer.  The driver from 7.2.7 works.</li>
-  <li>On Linux arm64 with Virtuoso 7.2.5 and the Unicode ODBC driver
+  <li><a href="https://github.com/dajobe/librdf/issues/67">#67</a>:
+  On Linux arm64 with Virtuoso 7.2.5 and the Unicode ODBC driver
   (<code>virtodbcu_r.so</code>), <code>redland-virtuoso-test</code> aborted
-  in test 24, which rolls back the first use of a datatype and then stores
-  it again.  The cause is unknown.  All 28 tests passed with the non-Unicode
-  driver (<code>virtodbc_r.so</code>).</li>
-  <li>With <code>bulk='yes'</code>,
-  <code>librdf_model_context_add_statements()</code> can hang on MySQL
-  (<a href="https://github.com/dajobe/librdf/issues/38">#38</a>) and
-  returns an error without adding any triples on PostgreSQL
-  (<a href="https://github.com/dajobe/librdf/issues/39">#39</a>).
-  Leave bulk mode off when using this function.</li>
+  in test 24 during the first datatype lookup, before rollback.  The abort
+  occurred inside unixODBC during <code>SQLExecDirect()</code>.  All 28
+  tests passed with the non-Unicode driver (<code>virtodbc_r.so</code>).</li>
+  <li><a href="https://github.com/dajobe/librdf/issues/60">#60</a>:
+  Executing a Rasqal query again replaces its previous results.  Freeing
+  the old results can then end the new ones.  Free each result set before
+  executing the same query again.</li>
+  <li><a href="https://github.com/dajobe/librdf/issues/58">#58</a>:
+  Passing NULL for a required argument can crash the library.  In
+  particular, check that the query string is non-NULL before calling
+  <code>librdf_new_query()</code>.</li>
   <li><a href="https://github.com/dajobe/librdf/issues/40">#40</a>:
   The MySQL store uses the client library's default character set.
   If that changes after a client upgrade, existing text can appear
