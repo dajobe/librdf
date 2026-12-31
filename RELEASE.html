@@ -175,7 +175,8 @@ pre
   librdf_new_query_from_query() always aborts the process</li>
   <li><a href="https://github.com/dajobe/librdf/issues/60">#60</a>:
   Executing a Rasqal query again used to invalidate earlier results.
-  Each execution now has independent results, even on different models.
+  Callers can now read and free the result sets in any order, even
+  when the executions use different models.
   Changes to the limit or offset apply to subsequent executions.
   A graph result stream can outlive the results and query objects.</li>
   <li><a href="https://github.com/dajobe/librdf/issues/61">#61</a>:
@@ -381,6 +382,14 @@ The documentation no longer lists RDQL as supported.
 <h2>Known problems</h2>
 
 <ul>
+  <li>With Rasqal 0.9.33, executing another query in the same world
+  can change the value of <code>NOW()</code> between rows of an earlier
+  query.  Finish reading results that use <code>NOW()</code> before
+  starting another query in that world
+  (<a href="https://github.com/dajobe/rasqal/issues/200">Rasqal #200</a>).</li>
+  <li><a href="https://github.com/dajobe/librdf/issues/72">#72</a>:
+  Free a query results formatter before freeing the results used to
+  create it.  The formatter still needs those results during cleanup.</li>
   <li><a href="https://github.com/dajobe/librdf/issues/48">#48</a>:
   Searching a virtuoso store fails with the ODBC driver from Virtuoso 7.2.8
   or newer.  The driver from 7.2.7 works.</li>

@@ -555,8 +555,10 @@ librdf_query_remove_query_result(librdf_query *query,
  *
  * A query can be executed again, on the same or another model, while
  * earlier results are in use.  With the Rasqal query languages, such as
- * "sparql", each #librdf_query_results is independent and can be read and
- * freed in any order.  The "vsparql" query language does not support this:
+ * "sparql", the result sets can be read and freed in any order.
+ * In Rasqal 0.9.33, starting another query in the same world can change
+ * NOW() in rows that have yet to be evaluated.
+ * The "vsparql" query language does not support overlapping executions:
  * it logs an error and returns NULL until the earlier results are freed.
  *
  * Before Redland 1.0.18, executing a Rasqal query again made the earlier
