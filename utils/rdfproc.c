@@ -726,6 +726,11 @@ main(int argc, char *argv[])
       {
         raptor_iostream *iostr;
         iostr = raptor_new_iostream_to_file_handle(world->raptor_world_ptr, stdout);
+        if(!iostr) {
+          fprintf(stderr, "%s: Failed to create output stream\n", program);
+          rc = 1;
+          break;
+        }
         if(librdf_model_write(model, iostr)) {
           fprintf(stderr, "%s: Failed to print the graph\n", program);
           rc = 1;
@@ -1033,21 +1038,32 @@ main(int argc, char *argv[])
           fprintf(stderr, "%s: Formatting query result as '%s':\n", program,
                   results_format);
 
-        iostr = raptor_new_iostream_to_file_handle(world->raptor_world_ptr,
-                                                   stdout);
+        iostr = NULL;
         formatter = librdf_new_query_results_formatter2(results,
                                                         results_format,
                                                         NULL /* mime type */,
                                                         NULL /* format_uri */);
+        if(formatter)
+          iostr = raptor_new_iostream_to_file_handle(world->raptor_world_ptr,
+                                                     stdout);
 
-        if(librdf_query_results_formatter_write(iostr, formatter, results,
-                                                base_uri)) {
+        if(!formatter) {
+          fprintf(stderr, "%s: Failed to create query results formatter '%s'\n",
+                  program, results_format);
+          rc = 1;
+        } else if(!iostr) {
+          fprintf(stderr, "%s: Failed to create output stream\n", program);
+          rc = 1;
+        } else if(librdf_query_results_formatter_write(iostr, formatter, results,
+                                                       base_uri)) {
           fprintf(stderr, "%s: Failed to write query results\n", program);
           rc = 1;
         }
 
-        librdf_free_query_results_formatter(formatter);
-        raptor_free_iostream(iostr);
+        if(iostr)
+          raptor_free_iostream(iostr);
+        if(formatter)
+          librdf_free_query_results_formatter(formatter);
       } else if(librdf_query_results_is_bindings(results)) {
         if(verbosity)
           fprintf(stderr, "%s: Query returned bindings results:\n", program);
