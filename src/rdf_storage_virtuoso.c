@@ -1740,13 +1740,16 @@ librdf_storage_virtuoso_init(librdf_storage* storage, const char *name,
   librdf_storage_virtuoso_instance* context;
   size_t len = 0;
   
-  context = LIBRDF_CALLOC(librdf_storage_virtuoso_instance*, 
-                          1, sizeof(*context));
-  storage->instance = context;
-
   /* Must have connection parameters passed as options */
   if(!options)
     return 1;
+
+  context = LIBRDF_CALLOC(librdf_storage_virtuoso_instance*, 1, sizeof(*context));
+  if(!context) {
+    librdf_free_hash(options);
+    return 1;
+  }
+  storage->instance = context;
 
 #ifdef VIRTUOSO_STORAGE_DEBUG
   fprintf(stderr, "librdf_storage_virtuoso_init \n");
@@ -1761,6 +1764,11 @@ librdf_storage_virtuoso_init(librdf_storage* storage, const char *name,
   context->host = librdf_hash_get_del(options, "host");
   context->database = librdf_hash_get_del(options, "database");
   context->charset = librdf_hash_get_del(options, "charset");
+  context->bulk = (librdf_hash_get_as_boolean(options, "bulk") > 0);
+  librdf_free_hash(options);
+
+  if(!context->dsn || !context->user || !context->password)
+    return 1;
 
   if(!name)
     name="virt:DEFAULT";
@@ -1787,20 +1795,6 @@ librdf_storage_virtuoso_init(librdf_storage* storage, const char *name,
     return 1;
 
   strcpy(context->model_name, name);
-
-  /* Optimize loads? */
-  context->bulk = (librdf_hash_get_as_boolean(options, "bulk") > 0);
-
-  /* Truncate model? */
-#if 0
-/* ?? FIXME */
-  if(!status && (librdf_hash_get_as_boolean(options, "new") > 0))
-    status = librdf_storage_virtuoso_context_remove_statements(storage, NULL);
-#endif
-
-  if(!context->model_name || !context->dsn || !context->user ||
-     !context->password)
-    return 1;
 
   strcpy(context->conn_str, "");
   if(context->dsn) {
@@ -1861,6 +1855,9 @@ librdf_storage_virtuoso_terminate(librdf_storage* storage)
 #ifdef VIRTUOSO_STORAGE_DEBUG
   fprintf(stderr, "librdf_storage_virtuoso_terminate \n");
 #endif
+  if(!context)
+    return;
+
   /* This uses the connection so do it before closing them */
   if(context->transaction_handle)
     librdf_storage_virtuoso_transaction_rollback(storage);
@@ -1893,6 +1890,7 @@ librdf_storage_virtuoso_terminate(librdf_storage* storage)
 
   librdf_storage_virtuoso_forget_literal_types(context);
   librdf_storage_virtuoso_retry_literal_types(context);
+  LIBRDF_FREE(librdf_storage_virtuoso_instance, context);
 }
 
 
