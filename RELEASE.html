@@ -127,6 +127,9 @@ pre
   <li><a href="https://github.com/dajobe/librdf/issues/37">#37</a>:
   MySQL and PostgreSQL could omit named graphs when listing contexts
   if the store also held triples without a context.</li>
+  <li><a href="https://github.com/dajobe/librdf/issues/39">#39</a>:
+  PostgreSQL rejected statement streams when <code>bulk='yes'</code> was
+  set.  It now accepts the option and uses ordinary inserts.</li>
   <li><a href="https://github.com/dajobe/librdf/issues/42">#42</a>:
   Virtuoso store: removing all statements in a context removes nothing</li>
   <li><a href="https://github.com/dajobe/librdf/issues/44">#44</a>:
@@ -155,6 +158,20 @@ pre
   librdf_new_query_from_query() always aborts the process</li>
   <li><a href="https://github.com/dajobe/librdf/issues/61">#61</a>:
   librdf_world_open() sets up the world again after 2^32 calls</li>
+  <li><a href="https://github.com/dajobe/librdf/issues/63">#63</a>:
+  PostgreSQL skipped triples in a stream if another graph already held
+  them.  Single and streamed additions now check for duplicates only in
+  the destination graph.</li>
+  <li><a href="https://github.com/dajobe/librdf/issues/64">#64</a>:
+  PostgreSQL treated empty literals as missing values when reading
+  statements and contexts.</li>
+  <li><a href="https://github.com/dajobe/librdf/issues/65">#65</a>:
+  <code>rdfproc add-typed</code> used the language argument as the graph
+  name and ignored the optional graph argument.</li>
+  <li><a href="https://github.com/dajobe/librdf/issues/68">#68</a>:
+  <code>rdfproc</code> could crash if it could not create a query results
+  formatter or output stream.  It now reports the error and exits with
+  status 1.</li>
 </ul>
 
 <h2>Merged pull requests</h2>
@@ -271,6 +288,9 @@ failure.  The <code>source</code>, <code>target</code> and <code>arc</code>
 commands still exit with status 0 when they return no node, since not finding
 one looks the same as a failure.
 </p>
+
+<p>When adding a triple to a named graph, <code>rdfproc add</code> and
+<code>rdfproc add-typed</code> now report the graph name on success.</p>
 
 <h2>Portability fixes</h2>
 
