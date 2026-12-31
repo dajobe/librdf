@@ -1295,29 +1295,43 @@ main(int argc, char *argv[])
           
         case CMD_ADD:
         case CMD_ADD_TYPED:
-          if(argv[3]) {
-            if(librdf_heuristic_is_blank_node(argv[3]))
-              context_node=librdf_new_node_from_blank_identifier(world, (const unsigned char *)librdf_heuristic_get_blank_node(argv[3]));
-            else
-              context_node=librdf_new_node_from_uri_string(world, (const unsigned char *)argv[3]);
+        {
+          int context_index = (type == CMD_ADD_TYPED) ? 5 : 3;
+          const char *context = (argc > context_index) ? argv[context_index] : NULL;
+          librdf_node *add_context = NULL;
 
-            rc=librdf_model_context_add_statement(model, context_node,
+          if(context) {
+            if(librdf_heuristic_is_blank_node(context))
+              add_context=librdf_new_node_from_blank_identifier(world, (const unsigned char *)librdf_heuristic_get_blank_node(context));
+            else
+              add_context=librdf_new_node_from_uri_string(world, (const unsigned char *)context);
+
+            if(!add_context) {
+              fprintf(stderr, "%s: Failed to create context node %s\n",
+                      program, context);
+              rc = 1;
+              break;
+            }
+
+            rc=librdf_model_context_add_statement(model, add_context,
                                                   partial_statement);
-            librdf_free_node(context_node);
-          } else {
-            if(argv[3])
-              fprintf(stderr, "%s: ERROR: Cannot add in context - model does not support contexts\n", program);
+          } else
             rc=librdf_model_add_statement(model, partial_statement);
-          }
+
           if(verbosity) {
             if(rc)
               fprintf(stderr, "%s: Failed to add triple to the graph\n", program);
-            else {
-              if(verbosity)
-                fprintf(stderr, "%s: Added triple to the graph\n", program);
-            }
+            else if(add_context) {
+              fprintf(stderr, "%s: Added triple to context ", program);
+              librdf_node_print(add_context, stderr);
+              fputc('\n', stderr);
+            } else
+              fprintf(stderr, "%s: Added triple to the graph\n", program);
           }
+          if(add_context)
+            librdf_free_node(add_context);
           break;
+        }
           
         case CMD_REMOVE:
           if(argv[3]) {
