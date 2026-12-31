@@ -614,8 +614,8 @@ librdf_model_add(librdf_model* model, librdf_node* subject,
  *
  * Create and add a new statement about a typed literal to the model.
  * 
- * After this method, the #librdf_node subject and predicate become
- * owned by the model.
+ * This method takes ownership of the #librdf_node subject and predicate
+ * even if it fails.
  * 
  * The language can be set to NULL if not used.
  * All of subject, predicate and literal must be non-NULL.
@@ -631,29 +631,33 @@ librdf_model_add_typed_literal_statement(librdf_model* model,
                                          librdf_uri *datatype_uri)
 {
   librdf_node* object;
+  librdf_statement* statement;
+  int result;
 
-  LIBRDF_ASSERT_OBJECT_POINTER_RETURN_VALUE(model, librdf_model, 1);
-  LIBRDF_ASSERT_OBJECT_POINTER_RETURN_VALUE(subject, librdf_node, 1);
-  LIBRDF_ASSERT_OBJECT_POINTER_RETURN_VALUE(predicate, librdf_node, 1);
-  LIBRDF_ASSERT_OBJECT_POINTER_RETURN_VALUE(literal, string, 1);
-
-  if(!subject ||
-     (!librdf_node_is_resource(subject) && !librdf_node_is_blank(subject)))
-    return 1;
-
-  if(!predicate || !librdf_node_is_resource(predicate))
-     return 1;
-
-  if(!literal)
-    return 1;
+  if(!model || !subject || !predicate || !literal ||
+     (!librdf_node_is_resource(subject) && !librdf_node_is_blank(subject)) ||
+     !librdf_node_is_resource(predicate))
+    goto fail;
 
   object=librdf_new_node_from_typed_literal(model->world,
-                                            literal, xml_language, 
-                                            datatype_uri);
+                                           literal, xml_language,
+                                           datatype_uri);
   if(!object)
+    goto fail;
+
+  statement=librdf_new_statement_from_nodes(model->world, subject, predicate,
+                                             object);
+  if(!statement)
     return 1;
-  
-  return librdf_model_add(model, subject, predicate, object);
+
+  result=librdf_model_add_statement(model, statement);
+  librdf_free_statement(statement);
+  return result;
+
+  fail:
+  librdf_free_node(subject);
+  librdf_free_node(predicate);
+  return 1;
 }
 
 
@@ -1982,6 +1986,71 @@ int test_model_sharing(librdf_world *world, const char *program,
 int test_model(librdf_world *world, const char *program,
     const char *storage_type, const char *storage_name, const char* storage_options);
 
+#ifdef STORAGE_MEMORY
+static int
+test_model_add_typed_literal(librdf_world *world, const char *program)
+{
+  const unsigned char* value = (const unsigned char*)"value";
+  librdf_storage* storage = NULL;
+  librdf_model* model = NULL;
+  librdf_node* resource = NULL;
+  librdf_node* blank = NULL;
+  librdf_uri* datatype;
+  int status = 1;
+
+  storage = librdf_new_storage(world, "memory", NULL, NULL);
+  if(!storage)
+    goto tidy;
+
+  model = librdf_new_model(world, storage, NULL);
+  resource = librdf_new_node_from_uri_string(world,
+                 (const unsigned char*)"http://example.org/resource");
+  blank = librdf_new_node_from_blank_identifier(world, NULL);
+  if(!model || !resource || !blank)
+    goto tidy;
+
+  datatype = librdf_node_get_uri(resource);
+
+  /* Keep one reference to each node so the test can check that the
+   * references passed to the model were released on error.
+   */
+  if(!librdf_model_add_typed_literal_statement(model,
+        librdf_new_node_from_node(resource), librdf_new_node_from_node(resource),
+        value, "en", datatype) || resource->usage != 1)
+    goto tidy;
+
+  if(!librdf_model_add_typed_literal_statement(model,
+        librdf_new_node_from_node(resource), librdf_new_node_from_node(blank),
+        value, NULL, datatype) || resource->usage != 1 || blank->usage != 1)
+    goto tidy;
+
+  if(!librdf_model_add_typed_literal_statement(model,
+        librdf_new_node_from_node(resource), librdf_new_node_from_node(resource),
+        NULL, NULL, datatype) || resource->usage != 1 || librdf_model_size(model))
+    goto tidy;
+
+  if(librdf_model_add_typed_literal_statement(model,
+        librdf_new_node_from_node(blank), librdf_new_node_from_node(resource),
+        value, NULL, datatype) || librdf_model_size(model) != 1)
+    goto tidy;
+
+  status = 0;
+
+  tidy:
+  if(status)
+    fprintf(stderr, "%s: Typed literal statement insertion or cleanup failed\n",
+            program);
+  librdf_free_node(blank);
+  librdf_free_node(resource);
+  if(model)
+    librdf_free_model(model);
+  if(storage)
+    librdf_free_storage(storage);
+  return status;
+}
+#endif
+
+
 int
 main(int argc, char *argv[]) 
 {
@@ -2001,6 +2070,13 @@ main(int argc, char *argv[])
     status = 1;
     goto tidy;
   }
+
+#ifdef STORAGE_MEMORY
+  if(test_model_add_typed_literal(world, program)) {
+    status = 1;
+    goto tidy;
+  }
+#endif
 
 #ifdef HAVE_BDB_HASH
   if(test_storage_clone_name(world, program)) {
