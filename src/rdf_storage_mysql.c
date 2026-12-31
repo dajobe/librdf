@@ -150,9 +150,6 @@ typedef struct {
   /* hash of model name in the database (table Models, column ID) */
   u64 model;
 
-  /* if inserts should be optimized by locking and index optimizations */
-  int bulk;
-
   /* if a table with merged models should be maintained */
   int merge;
 
@@ -261,8 +258,6 @@ static u64 librdf_storage_mysql_node_hash_common(librdf_storage* storage,
                                                  int mode);
 static u64 librdf_storage_mysql_get_node_hash(librdf_storage* storage, librdf_node* node);
 static u64 librdf_storage_mysql_store_node(librdf_storage* storage, librdf_node* node);
-static int librdf_storage_mysql_start_bulk(librdf_storage* storage);
-static int librdf_storage_mysql_stop_bulk(librdf_storage* storage);
 static int librdf_storage_mysql_context_add_statement_helper(librdf_storage* storage,
                                                              u64 ctxt,
                                                              librdf_statement* statement);
@@ -515,9 +510,8 @@ librdf_storage_mysql_release_handle(librdf_storage* storage, MYSQL *handle)
  *
  * Create connection to database.  Defaults to port 3306 if not given.
  *
- * The boolean bulk option can be set to true if optimized inserts (table
- * locks and temporary key disabling) is wanted. Note that this will block
- * all other access, and requires table locking and alter table privileges.
+ * The bulk option is accepted but ignored.  Table locks held by one
+ * connection can block node insertion on another connection.
  *
  * The boolean merge option can be set to true if a merged "view" of all
  * models should be maintained. This "view" will be a table with ENGINE=MERGE.
@@ -730,14 +724,11 @@ librdf_storage_mysql_init(librdf_storage* storage, const char *name,
   if(escaped_name)
     LIBRDF_FREE(char*, escaped_name);
 
-  /* Optimize loads? */
-  context->bulk = (librdf_hash_get_as_boolean(options, "bulk")>0);
-
   /* Truncate model? */
   if(!status && (librdf_hash_get_as_boolean(options, "new")>0))
     status = librdf_storage_mysql_context_remove_statements(storage, NULL);
 
-  /* Unused options: write (always...) */
+  /* Unused options: bulk, write (always...) */
   librdf_free_hash(options);
 
   librdf_storage_mysql_release_handle(storage, handle);
@@ -919,18 +910,14 @@ librdf_storage_mysql_close(librdf_storage* storage)
  * librdf_storage_mysql_sync:
  * @storage: the storage
  *
- * Flush all tables, making sure they are saved on disk.
+ * Inserts need no additional synchronisation.
  *
  * Return value: Non-zero on failure.
  **/
 static int
 librdf_storage_mysql_sync(librdf_storage* storage)
 {
-  librdf_storage_mysql_instance* context=(librdf_storage_mysql_instance*)storage->instance;
-
-  /* Make sure optimizing for bulk operations is stopped? */
-  if(context->bulk)
-    librdf_storage_mysql_stop_bulk(storage);
+  LIBRDF_ASSERT_OBJECT_POINTER_RETURN_VALUE(storage, librdf_storage, 1);
 
   return 0;
 }
@@ -1430,170 +1417,6 @@ librdf_storage_mysql_store_node(librdf_storage* storage,
 }
 
 
-/*
- * librdf_storage_mysql_start_bulk - Prepare for bulk insert operation
- * @storage: the storage
- *
- * Return value: Non-zero on failure.
- */
-static int
-librdf_storage_mysql_start_bulk(librdf_storage* storage)
-{
-  librdf_storage_mysql_instance* context=(librdf_storage_mysql_instance*)storage->instance;
-  char disable_statement_keys[]="ALTER TABLE Statements" UINT64_T_FMT " DISABLE KEYS";
-  char disable_literal_keys[]="ALTER TABLE Literals DISABLE KEYS";
-  char lock_tables[]="LOCK TABLES Statements" UINT64_T_FMT " WRITE, Resources WRITE, Bnodes WRITE, Literals WRITE";
-  char lock_tables_extra[]=", Statements WRITE";
-  char *query=NULL;
-  MYSQL *handle;
-
-  /* Get MySQL connection handle */
-  handle=librdf_storage_mysql_get_handle(storage);
-  if(!handle)
-    return 1;
-
-  query = LIBRDF_MALLOC(char*, strlen(disable_statement_keys) + 21);
-  if(!query) {
-    librdf_storage_mysql_release_handle(storage, handle);
-    return 1;
-  }
-  sprintf(query, disable_statement_keys, context->model);
-
-#ifdef LIBRDF_DEBUG_SQL
-  LIBRDF_DEBUG2("SQL: >>%s<<\n", query);
-#endif
-  if(mysql_real_query(handle, query, strlen(query))) {
-    librdf_log(storage->world, 0, LIBRDF_LOG_ERROR, LIBRDF_FROM_STORAGE, NULL,
-               "MySQL statement key disabling failed: %s",
-               mysql_error(handle));
-    librdf_storage_mysql_release_handle(storage, handle);
-    return -1;
-  }
-  LIBRDF_FREE(char*, query);
-
-#ifdef LIBRDF_DEBUG_SQL
-  LIBRDF_DEBUG2("SQL: >>%s<<\n", query);
-#endif
-  if(mysql_real_query(handle, disable_literal_keys,
-                      strlen(disable_literal_keys))) {
-    librdf_log(storage->world, 0, LIBRDF_LOG_ERROR, LIBRDF_FROM_STORAGE, NULL,
-               "MySQL literal key disabling failed: %s",
-               mysql_error(handle));
-    librdf_storage_mysql_release_handle(storage, handle);
-    return -1;
-  }
-
-  query = LIBRDF_MALLOC(char*, strlen(lock_tables) + 
-                        strlen(lock_tables_extra) + 21);
-  if(!query) {
-    librdf_storage_mysql_release_handle(storage, handle);
-    return 1;
-  }
-  sprintf(query, lock_tables, context->model);
-  if(context->merge)
-    strcat(query, lock_tables_extra);
-
-#ifdef LIBRDF_DEBUG_SQL
-  LIBRDF_DEBUG2("SQL: >>%s<<\n", query);
-#endif
-  if(mysql_real_query(handle, query, strlen(query))) {
-    librdf_log(storage->world, 0, LIBRDF_LOG_ERROR, LIBRDF_FROM_STORAGE, NULL,
-               "MySQL table locking failed: %s",
-               mysql_error(handle));
-    LIBRDF_FREE(char*, query);
-    librdf_storage_mysql_release_handle(storage, handle);
-    return -1;
-  }
-  LIBRDF_FREE(char*, query);
-
-  librdf_storage_mysql_release_handle(storage, handle);
-
-  return 0;
-}
-
-
-/*
- * librdf_storage_mysql_stop_bulk - End bulk insert operation
- * @storage: the storage
- *
- * Return value: Non-zero on failure.
- */
-static int
-librdf_storage_mysql_stop_bulk(librdf_storage* storage)
-{
-  librdf_storage_mysql_instance* context=(librdf_storage_mysql_instance*)storage->instance;
-  char enable_statement_keys[]="ALTER TABLE Statements" UINT64_T_FMT " ENABLE KEYS";
-  char enable_literal_keys[]="ALTER TABLE Literals ENABLE KEYS";
-  char unlock_tables[]="UNLOCK TABLES";
-  char flush_statements[]="FLUSH TABLE Statements";
-  char *query=NULL;
-  MYSQL *handle;
-
-  /* Get MySQL connection handle */
-  handle=librdf_storage_mysql_get_handle(storage);
-  if(!handle)
-    return 1;
-
-#ifdef LIBRDF_DEBUG_SQL
-  LIBRDF_DEBUG2("SQL: >>%s<<\n", unlock_tables);
-#endif
-  if(mysql_real_query(handle, unlock_tables,
-                      strlen(unlock_tables))) {
-    librdf_log(storage->world, 0, LIBRDF_LOG_ERROR, LIBRDF_FROM_STORAGE, NULL,
-               "MySQL table unlocking failed: %s",
-               mysql_error(handle));
-    librdf_storage_mysql_release_handle(storage, handle);
-    return 1;
-  }
-
-  query = LIBRDF_MALLOC(char*, strlen(enable_statement_keys) + 21);
-  if(!query) {
-    librdf_storage_mysql_release_handle(storage, handle);
-    return 1;
-  }
-  sprintf(query, enable_statement_keys, context->model);
-
-#ifdef LIBRDF_DEBUG_SQL
-  LIBRDF_DEBUG2("SQL: >>%s<<\n", query);
-#endif
-  if(mysql_real_query(handle, query, strlen(query))) {
-    librdf_log(storage->world, 0, LIBRDF_LOG_ERROR, LIBRDF_FROM_STORAGE, NULL,
-               "MySQL statement key re-enabling failed: %s",
-               mysql_error(handle));
-    librdf_storage_mysql_release_handle(storage, handle);
-    return -1;
-  }
-  LIBRDF_FREE(char*, query);
-
-#ifdef LIBRDF_DEBUG_SQL
-  LIBRDF_DEBUG2("SQL: >>%s<<\n", enable_literal_keys);
-#endif
-  if(mysql_real_query(handle, enable_literal_keys,
-                      strlen(enable_literal_keys))) {
-    librdf_log(storage->world, 0, LIBRDF_LOG_ERROR, LIBRDF_FROM_STORAGE, NULL,
-               "MySQL literal key re-enabling failed: %s",
-               mysql_error(handle));
-    librdf_storage_mysql_release_handle(storage, handle);
-    return -1;
-  }
-
-#ifdef LIBRDF_DEBUG_SQL
-  LIBRDF_DEBUG2("SQL: >>%s<<\n", flush_statements);
-#endif
-  if(context->merge && mysql_real_query(handle, flush_statements,
-                      strlen(flush_statements))) {
-    librdf_log(storage->world, 0, LIBRDF_LOG_ERROR, LIBRDF_FROM_STORAGE, NULL,
-               "MySQL table flush failed: %s",
-               mysql_error(handle));
-    librdf_storage_mysql_release_handle(storage, handle);
-    return -1;
-  }
-
-  librdf_storage_mysql_release_handle(storage, handle);
-  return 0;
-}
-
-
 /**
  * librdf_storage_mysql_context_add_statements:
  * @storage: the storage
@@ -1611,16 +1434,9 @@ librdf_storage_mysql_context_add_statements(librdf_storage* storage,
                                             librdf_node* context_node,
                                             librdf_stream* statement_stream)
 {
-  librdf_storage_mysql_instance* context=(librdf_storage_mysql_instance*)storage->instance;
   u64 ctxt=0;
   int helper=0;
 
-  /* Optimize for bulk loads? */
-  if(context->bulk) {
-    if(librdf_storage_mysql_start_bulk(storage))
-      return 1;
-  }
-  
   /* Find hash for context, creating if necessary */
   if(context_node) {
     ctxt=librdf_storage_mysql_store_node(storage,context_node);
