@@ -73,9 +73,6 @@ typedef struct {
   /* hash of model name in the database (table Models, column ID) */
   u64 model;
 
-  /* if inserts should be optimized by locking and index optimizations */
-  int bulk;
-
   /* if a table with merged models should be maintained */
   int merge;
 
@@ -168,8 +165,6 @@ static u64 librdf_storage_postgresql_hash(librdf_storage* storage,
                                           const char *string, size_t length);
 static u64 librdf_storage_postgresql_node_hash(librdf_storage* storage,
                                                librdf_node* node, int add);
-static int librdf_storage_postgresql_start_bulk(librdf_storage* storage);
-static int librdf_storage_postgresql_stop_bulk(librdf_storage* storage);
 static int librdf_storage_postgresql_context_add_statement_helper(librdf_storage* storage,
                                                                   u64 ctxt,
                                                                   librdf_statement* statement);
@@ -437,9 +432,8 @@ librdf_storage_postgresql_release_handle(librdf_storage* storage, PGconn *handle
  *
  * INTERNAL - Create connection to database.  Defaults to port 5432 if not given.
  *
- * The boolean bulk option can be set to true if optimized inserts (table
- * locks and temporary key disabling) is wanted. Note that this will block
- * all other access, and requires table locking and alter table privileges.
+ * The boolean bulk option is accepted but has no effect: statements are
+ * always added by ordinary inserts with duplicate checks.
  *
  * The boolean merge option can be set to true if a merged "view" of all
  * models should be maintained. This "view" will be a table with TYPE=MERGE.
@@ -698,14 +692,11 @@ librdf_storage_postgresql_init(librdf_storage* storage, const char *name,
   if(escaped_name)
     LIBRDF_FREE(char*, escaped_name);
 
-  /* Optimize loads? */
-  context->bulk=(librdf_hash_get_as_boolean(options, "bulk")>0);
-
   /* Truncate model? */
    if(!status && (librdf_hash_get_as_boolean(options, "new")>0))
     status=librdf_storage_postgresql_context_remove_statements(storage, NULL);
 
-  /* Unused options: write (always...) */
+  /* Unused options: bulk, write (always...) */
   librdf_free_hash(options);
 
   librdf_storage_postgresql_release_handle(storage, handle);
@@ -884,13 +875,7 @@ librdf_storage_postgresql_close(librdf_storage* storage)
 static int
 librdf_storage_postgresql_sync(librdf_storage* storage)
 {
-  librdf_storage_postgresql_instance *context=(librdf_storage_postgresql_instance*)storage->instance;
-
   LIBRDF_ASSERT_OBJECT_POINTER_RETURN_VALUE(storage, librdf_storage, 1);
-
-  /* Make sure optimizing for bulk operations is stopped? */
-  if(context->bulk)
-    librdf_storage_postgresql_stop_bulk(storage);
 
   return 0;
 }
@@ -1271,37 +1256,6 @@ librdf_storage_postgresql_node_hash(librdf_storage* storage,
 
 
 /*
- * librdf_storage_postgresql_start_bulk:
- * @storage: the storage
- *
- * INTERNAL - Prepare for bulk insert operation
- *
- * Return value: Non-zero on failure.
- */
-static int
-librdf_storage_postgresql_start_bulk(librdf_storage* storage)
-{
-
-  return 1;
-}
-
-
-/*
- * librdf_storage_postgresql_stop_bulk:
- * @storage: the storage
- *
- * INTERNAL - End bulk insert operation
- *
- * Return value: Non-zero on failure.
- */
-static int
-librdf_storage_postgresql_stop_bulk(librdf_storage* storage)
-{
-  return 1;
-}
-
-
-/*
  * librdf_storage_postgresql_context_add_statements:
  * @storage: the storage
  * @context_node: #librdf_node object
@@ -1316,18 +1270,11 @@ librdf_storage_postgresql_context_add_statements(librdf_storage* storage,
                                             librdf_node* context_node,
                                             librdf_stream* statement_stream)
 {
-  librdf_storage_postgresql_instance* context=(librdf_storage_postgresql_instance*)storage->instance;
   u64 ctxt=0;
   int helper=0;
 
   LIBRDF_ASSERT_OBJECT_POINTER_RETURN_VALUE(storage, librdf_storage, 1);
   LIBRDF_ASSERT_OBJECT_POINTER_RETURN_VALUE(statement_stream, librdf_stream, 1);
-
-  /* Optimize for bulk loads? */
-  if(context->bulk) {
-    if(librdf_storage_postgresql_start_bulk(storage))
-      return 1;
-  }
 
   /* Find hash for context, creating if necessary */
   if(context_node) {
@@ -1338,14 +1285,9 @@ librdf_storage_postgresql_context_add_statements(librdf_storage* storage,
 
   while(!helper && !librdf_stream_end(statement_stream)) {
     librdf_statement* statement=librdf_stream_get_object(statement_stream);
-    if(!context->bulk) {
-      /* Do not add duplicate statements
-       * but do not check for this when in bulk mode.
-       */
-      if(librdf_storage_postgresql_contains_statement(storage, statement)) {
-        librdf_stream_next(statement_stream);
-        continue;
-      }
+    if(librdf_storage_postgresql_contains_statement(storage, statement)) {
+      librdf_stream_next(statement_stream);
+      continue;
     }
 
     helper=librdf_storage_postgresql_context_add_statement_helper(storage, ctxt,

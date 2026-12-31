@@ -2294,7 +2294,11 @@ test_model(librdf_world *world, const char *program,
               librdf_uri_as_string(uris[i]));
       return(1);
     }
-    librdf_model_context_add_statements(model, nodes[i], stream);
+    if(librdf_model_context_add_statements(model, nodes[i], stream)) {
+      fprintf(stderr, "%s: Failed to add statements to context %s\n",
+              program, file_uri_strings[i]);
+      status=1;
+    }
     librdf_free_stream(stream);
 
     fprintf(stderr, "%s: Printing model\n", program);
