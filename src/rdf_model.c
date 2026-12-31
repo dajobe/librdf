@@ -2192,7 +2192,10 @@ test_model(librdf_world *world, const char *program,
   for(i=0; i < TEST_SIMILAR_COUNT; i++) {
     char literal[6];
     strncpy(literal, "DaveX", 6);
-    literal[4]='0'+i;
+    if(i)
+      literal[4]='0'+i;
+    else
+      literal[0]='\0'; /* An empty literal is still a target. */
     statement=librdf_new_statement(world);
     librdf_statement_set_subject(statement, librdf_new_node_from_uri_string(world, (const unsigned char*)"http://example.org/"));
     librdf_statement_set_predicate(statement, librdf_new_node_from_uri_string(world, (const unsigned char*)"http://purl.org/dc/elements/1.1/creator"));
@@ -2220,6 +2223,11 @@ test_model(librdf_world *world, const char *program,
     fputs("\n", stderr);
   }
   librdf_free_iterator(iterator);
+  if(count != TEST_SIMILAR_COUNT) {
+    fprintf(stderr, "%s: Found %d targets including the empty literal, expected %d\n",
+            program, count, TEST_SIMILAR_COUNT);
+    status=1;
+  }
 
   /* delete first, last, and another statement */
   statement=librdf_new_statement(world);
@@ -2228,9 +2236,8 @@ test_model(librdf_world *world, const char *program,
 
   strncpy(literal, "DaveX", 6);
 
-  literal[4]='0';
-  fprintf(stderr, "%s: Removing statement with literal '%s'\n", program, literal);
-  literal_node = librdf_new_node_from_literal(world, (const unsigned char*)literal, NULL, 0);
+  fprintf(stderr, "%s: Removing statement with empty literal\n", program);
+  literal_node = librdf_new_node_from_literal(world, (const unsigned char*)"", NULL, 0);
   librdf_statement_set_object(statement, literal_node);
   librdf_model_remove_statement(model, statement);
   librdf_statement_set_object(statement, NULL);

@@ -2081,6 +2081,29 @@ librdf_storage_postgresql_find_statements_in_context_end_of_stream(void* context
 }
 
 
+/* The literal columns are value, language and datatype, in that order. */
+static librdf_node*
+librdf_storage_postgresql_decode_literal(librdf_world *world, char **fields)
+{
+  librdf_uri *datatype = NULL;
+  librdf_node *node;
+  const char *language = fields[1];
+
+  if(fields[2] && *fields[2]) {
+    datatype = librdf_new_uri(world, (const unsigned char*)fields[2]);
+    if(!datatype)
+      return NULL;
+  }
+  node = librdf_new_node_from_typed_literal(world,
+                                           (const unsigned char*)fields[0],
+                                           language && *language ? language : NULL,
+                                           datatype);
+  if(datatype)
+    librdf_free_uri(datatype);
+  return node;
+}
+
+
 static int
 librdf_storage_postgresql_find_statements_in_context_next_statement(void* context)
 {
@@ -2094,7 +2117,8 @@ librdf_storage_postgresql_find_statements_in_context_next_statement(void* contex
 
   if( sos->current_rowno < PQntuples(sos->results) ) {
      for(i=0;i<PQnfields(sos->results);i++) {
-       if(PQgetlength(sos->results,sos->current_rowno,i) > 0 ) {
+       /* An empty value is not a NULL: "" is a valid literal */
+       if(!PQgetisnull(sos->results,sos->current_rowno,i)) {
          /* FIXME: why is this not copied? */
              /*
            row[i] = LIBRDF_MALLOC(char*, PQgetlength(sos->results,sos->current_rowno, i) + 1)
@@ -2190,16 +2214,10 @@ librdf_storage_postgresql_find_statements_in_context_next_statement(void* contex
                                                            (const unsigned char*)row[part+1])))
            return 1;
         } else if(row[part+2]) {
-          /* Typed literal? */
-          librdf_uri *datatype=NULL;
-          if(row[part+4] && strlen(row[part+4]))
-            datatype=librdf_new_uri(sos->storage->world,
-                                    (const unsigned char*)row[part+4]);
-          if(!(node=librdf_new_node_from_typed_literal(sos->storage->world,
-                                                        (const unsigned char*)row[part+2],
-                                                        row[part+3],
-                                                        datatype)))
-              return 1;
+          node = librdf_storage_postgresql_decode_literal(
+              sos->storage->world, row + part + 2);
+          if(!node)
+            return 1;
         } else
               return 1;
 
@@ -2222,16 +2240,10 @@ librdf_storage_postgresql_find_statements_in_context_next_statement(void* contex
                                                            (const unsigned char*)row[part+1])))
             return 1;
         } else if(row[part+2]) {
-          /* Typed literal? */
-          librdf_uri *datatype=NULL;
-          if(row[part+4] && strlen(row[part+4]))
-            datatype=librdf_new_uri(sos->storage->world,
-                                    (const unsigned char*)row[part+4]);
-          if(!(node=librdf_new_node_from_typed_literal(sos->storage->world,
-                                                        (const unsigned char*)row[part+2],
-                                                        row[part+3],
-                                                        datatype)))
-             return 1;
+          node = librdf_storage_postgresql_decode_literal(
+              sos->storage->world, row + part + 2);
+          if(!node)
+            return 1;
          } else
           /* no context */
           node=NULL;
@@ -2427,7 +2439,8 @@ librdf_storage_postgresql_get_contexts_next_context(void* context)
 
   if( gccontext->current_rowno < PQntuples(gccontext->results) ) {
      for(i=0;i<PQnfields(gccontext->results);i++) {
-       if(PQgetlength(gccontext->results,gccontext->current_rowno,i) > 0 ) {
+       /* An empty value is not a NULL: "" is a valid literal */
+       if(!PQgetisnull(gccontext->results,gccontext->current_rowno,i)) {
          /* FIXME: why is this not copied? */
              /*
            row[i] = LIBRDF_MALLOC(char*, PQgetlength(gccontext->results, gccontext->current_rowno, i) + 1)
@@ -2456,16 +2469,10 @@ librdf_storage_postgresql_get_contexts_next_context(void* context)
                                                        (const unsigned char*)row[1])))
               return 1;
     } else if(row[2]) {
-      /* Typed literal? */
-      librdf_uri *datatype=NULL;
-      if(row[4] && strlen(row[4]))
-        datatype=librdf_new_uri(gccontext->storage->world,
-                                (const unsigned char*)row[4]);
-      if(!(node=librdf_new_node_from_typed_literal(gccontext->storage->world,
-                                                    (const unsigned char*)row[2],
-                                                    row[3],
-                                                    datatype)))
-              return 1;
+      node = librdf_storage_postgresql_decode_literal(
+          gccontext->storage->world, row + 2);
+      if(!node)
+        return 1;
     } else
               return 1;
 
