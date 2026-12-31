@@ -81,13 +81,12 @@ static lt_dlhandle
 librdf_storage_load_module(librdf_world *world,
                            const char* lib_name,
                            const char* init_func_name);
-#endif
-
 
 static void
 rdf_storage_lt_dlclose_wrapper(void* data) {
   (void)lt_dlclose((lt_dlhandle)data);
 }
+#endif
 
 
 /**
