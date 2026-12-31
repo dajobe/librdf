@@ -2353,13 +2353,15 @@ librdf_storage_postgresql_get_contexts(librdf_storage* storage)
 {
   librdf_storage_postgresql_instance* context=(librdf_storage_postgresql_instance*)storage->instance;
   librdf_storage_postgresql_get_contexts_context* gccontext;
+  /* Context 0 marks a statement with no context; it matches no node */
   const char select_contexts[]="\
 SELECT DISTINCT R.URI AS CoR, B.Name AS CoB, \
 L.Value AS CoV, L.Language AS CoL, L.Datatype AS CoD \
 FROM Statements" UINT64_T_FMT " as S \
 LEFT JOIN Resources AS R ON S.Context=R.ID \
 LEFT JOIN Bnodes AS B ON S.Context=B.ID \
-LEFT JOIN Literals AS L ON S.Context=L.ID";
+LEFT JOIN Literals AS L ON S.Context=L.ID \
+WHERE S.Context<>0";
   char *query;
   librdf_iterator *iterator;
 
