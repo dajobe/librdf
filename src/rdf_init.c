@@ -801,6 +801,8 @@ main(int argc, char *argv[])
     return 1;
   }
 
+  librdf_world_open(world);
+
   fprintf(stdout, "%s: Generating an identifier\n", program);
   id = librdf_world_get_genid(world);
   if(id == NULL || strlen((const char*)id) < 6) {
