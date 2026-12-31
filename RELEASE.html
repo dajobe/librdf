@@ -113,6 +113,20 @@ pre
 <h2>Issues fixed</h2>
 
 <ul>
+  <li><a href="https://github.com/dajobe/librdf/issues/26">#26</a>:
+  <code>rdf_init_test</code> crashed when built with
+  <code>--with-threads</code>.</li>
+  <li><a href="https://github.com/dajobe/librdf/issues/30">#30</a>:
+  <code>rdfproc -r</code> rejected output formats such as JSON, HTML and
+  table that it listed in its help.</li>
+  <li><a href="https://github.com/dajobe/librdf/issues/33">#33</a>:
+  The Virtuoso store leaked its copy of the options and its storage
+  instance.</li>
+  <li><a href="https://github.com/dajobe/librdf/issues/36">#36</a>:
+  Building with <code>--disable-modular</code> failed.</li>
+  <li><a href="https://github.com/dajobe/librdf/issues/37">#37</a>:
+  MySQL and PostgreSQL could omit named graphs when listing contexts
+  if the store also held triples without a context.</li>
   <li><a href="https://github.com/dajobe/librdf/issues/42">#42</a>:
   Virtuoso store: removing all statements in a context removes nothing</li>
   <li><a href="https://github.com/dajobe/librdf/issues/44">#44</a>:
@@ -322,9 +336,20 @@ The documentation no longer lists RDQL as supported.
   in test 24, which rolls back the first use of a datatype and then stores
   it again.  The cause is unknown.  All 28 tests passed with the non-Unicode
   driver (<code>virtodbc_r.so</code>).</li>
-  <li><a href="https://github.com/dajobe/librdf/issues/37">#37</a>:
-  Listing the contexts of a mysql or postgresql store returns nothing if any
-  triple has no context.</li>
+  <li>With <code>bulk='yes'</code>,
+  <code>librdf_model_context_add_statements()</code> can hang on MySQL
+  (<a href="https://github.com/dajobe/librdf/issues/38">#38</a>) and
+  returns an error without adding any triples on PostgreSQL
+  (<a href="https://github.com/dajobe/librdf/issues/39">#39</a>).
+  Leave bulk mode off when using this function.</li>
+  <li><a href="https://github.com/dajobe/librdf/issues/40">#40</a>:
+  The MySQL store uses the client library's default character set.
+  If that changes after a client upgrade, existing text can appear
+  garbled.  Check the character set before writing more data.</li>
+  <li><a href="https://github.com/dajobe/librdf/issues/41">#41</a>:
+  Using a single <code>librdf_world</code> concurrently can crash even
+  with <code>--with-threads</code>.  Use a separate world per thread or
+  serialize access to the world and all objects created from it.</li>
   <li>With Raptor 2.0.16, reusing a Turtle parser for a second document
   can cause a syntax error on valid input.  In <code>rdf_parser_test</code>
   the parser returns no triples for the second document, which contains
