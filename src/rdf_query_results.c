@@ -991,7 +991,7 @@ librdf_query_results_formats_check(librdf_world* world,
                                    const char *name, librdf_uri* uri,
                                    const char *mime_type)
 {
-  int flags = RASQAL_QUERY_RESULTS_FORMAT_FLAG_READER;
+  int flags = RASQAL_QUERY_RESULTS_FORMAT_FLAG_WRITER;
   
   librdf_world_open(world);
 
@@ -999,14 +999,19 @@ librdf_query_results_formats_check(librdf_world* world,
    * it is safe to assume Rasqal does it all
    */
 #if RASQAL_VERSION >= 933
-  /* Raqal 0.9.33 function returns correct boolean sense */
   return rasqal_query_results_formats_check2(world->rasqal_world_ptr,
                                              name, (raptor_uri*)uri, mime_type,
                                              flags);
 #else
-  return !rasqal_query_results_formats_check(world->rasqal_world_ptr,
-                                             name, (raptor_uri*)uri, mime_type,
-                                             flags);
+  /* Before 0.9.33 the flags had to match exactly.  Try both writers
+   * and formats that also have a reader. */
+  if(rasqal_query_results_formats_check(world->rasqal_world_ptr,
+                                        name, (raptor_uri*)uri, mime_type,
+                                        flags))
+    return 1;
+  return rasqal_query_results_formats_check(world->rasqal_world_ptr,
+                                           name, (raptor_uri*)uri, mime_type,
+                                           flags | RASQAL_QUERY_RESULTS_FORMAT_FLAG_READER);
 #endif
 }
 

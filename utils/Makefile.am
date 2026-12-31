@@ -13,7 +13,10 @@ EXTRA_PROGRAMS=$(MYSQL_UTILS)
 man_MANS = redland-db-upgrade.1 rdfproc.1
 
 EXTRA_DIST= rdfproc.html \
-$(man_MANS)
+$(man_MANS) $(TESTS)
+
+TESTS=rdfproc-results.sh
+TESTS_ENVIRONMENT=REDLAND_MODULE_PATH=$(abs_top_builddir)/src/.libs
 
 CLEANFILES=*.db $(EXTRA_PROGRAMS) *.plist rdfproc.html.xhtml rdfproc.html.tmp
 

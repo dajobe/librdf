@@ -449,6 +449,8 @@ main(int argc, char *argv[])
               desc = librdf_query_results_formats_get_description(world, i);
               if(!desc)
                 break;
+              if(!(desc->flags & RASQAL_QUERY_RESULTS_FORMAT_FLAG_WRITER))
+                continue;
               
               printf("  %-20s  %s\n", desc->names[0], desc->label);
             }
@@ -607,6 +609,8 @@ main(int argc, char *argv[])
       desc = librdf_query_results_formats_get_description(world, i);
       if(!desc)
         break;
+      if(!(desc->flags & RASQAL_QUERY_RESULTS_FORMAT_FLAG_WRITER))
+        continue;
 
       printf("    %-10s              %s\n", desc->names[0], desc->label);
     }
