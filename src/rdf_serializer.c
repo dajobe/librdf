@@ -1138,7 +1138,7 @@ main(int argc, char *argv[])
 
   stream=librdf_model_as_stream(model);
 
-#define FILENAME "test.rdf"
+#define FILENAME "test-serializer.rdf"
   fh=fopen(FILENAME, "w");
   if(!fh) {
     fprintf(stderr, "%s: Failed to fopen for writing '%s' - %s\n",

@@ -218,7 +218,8 @@ rdf_init_test
 # Set the place to find storage modules for testing
 TESTS_ENVIRONMENT=REDLAND_MODULE_PATH=$(abs_builddir)/.libs
 
-CLEANFILES=$(TESTS) $(local_tests) test test*.db test.rdf *.plist
+CLEANFILES=$(TESTS) $(local_tests) test test*.db test.rdf *.plist \
+  test-model.rdf test-model.rdf~ test-query.rdf test-query.rdf~ test-serializer.rdf
 
 # Use tar, whatever it is called (better be GNU tar though)
 TAR=@TAR@

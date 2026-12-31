@@ -715,9 +715,9 @@ main(int argc, char *argv[])
   } else {
     /* test on disk */
 #ifdef HAVE_BDB_HASH
-    storage = librdf_new_storage(world, "hashes", "test", "hash-type='bdb',dir='.',write='yes',new='yes',contexts='yes'");
+    storage = librdf_new_storage(world, "hashes", "test-query", "hash-type='bdb',dir='.',write='yes',new='yes',contexts='yes'");
 #else
-    storage = librdf_new_storage(world, "file", "test.rdf", NULL);
+    storage = librdf_new_storage(world, "file", "test-query.rdf", NULL);
 #endif
   }
   if(!storage) {

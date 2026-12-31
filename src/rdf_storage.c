@@ -2512,9 +2512,9 @@ main(int argc, char *argv[])
   const char* const storages[] = {
 	"memory", NULL, "contexts='yes'",
 #ifdef HAVE_BDB_HASH
-	"hashes", "test", "hash-type='bdb',dir='.',write='yes',new='yes',contexts='yes'",
+	"hashes", "test-storage", "hash-type='bdb',dir='.',write='yes',new='yes',contexts='yes'",
 #else
-	"hashes", "test", "hash-type='memory',write='yes',new='yes',contexts='yes'",
+	"hashes", "test-storage", "hash-type='memory',write='yes',new='yes',contexts='yes'",
 #endif
     #ifdef STORAGE_TREES
 	    "trees", "test", "contexts='yes'",
@@ -2533,7 +2533,7 @@ main(int argc, char *argv[])
       "tstore", "test", "host='localhost',database='test'",
     #endif
     #ifdef STORAGE_SQLITE
-      "sqlite", "test", "new='yes'",
+      "sqlite", "test-storage.db", "new='yes'",
     #endif
 	NULL, NULL, NULL
   };

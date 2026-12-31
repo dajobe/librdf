@@ -1935,7 +1935,7 @@ main(int argc, char *argv[])
       return(0);
     }
     
-    librdf_hash_open(h, "test", 0644, 1, 1, NULL);
+    librdf_hash_open(h, "test-hash", 0644, 1, 1, NULL);
     librdf_hash_from_string(h, argv[1]);
     fprintf(stdout, "%s: resulting ", program);
     librdf_hash_print(h, stdout);
@@ -1955,7 +1955,7 @@ main(int argc, char *argv[])
       continue;
     }
 
-    if(librdf_hash_open(h, "test", 0644, 1, 1, NULL)) {
+    if(librdf_hash_open(h, "test-hash", 0644, 1, 1, NULL)) {
       fprintf(stderr, "%s: Failed to open new hash type '%s'\n", program, type);
       continue;
     }

@@ -2061,16 +2061,16 @@ main(int argc, char *argv[])
       "memory", NULL, "write='yes',new='yes',contexts='yes'",
 #ifdef STORAGE_HASHES
 #ifdef HAVE_BDB_HASH
-      "hashes", "test", "hash-type='bdb',dir='.',write='yes',new='yes',contexts='yes'",
+      "hashes", "test-model", "hash-type='bdb',dir='.',write='yes',new='yes',contexts='yes'",
 #else
-      "hashes", "test", "hash-type='memory',write='yes',new='yes',contexts='yes'",
+      "hashes", "test-model", "hash-type='memory',write='yes',new='yes',contexts='yes'",
 #endif
 #endif
 #ifdef STORAGE_TREES
       "trees", "test", "contexts='yes'",
 #endif
 #ifdef STORAGE_FILE
-      "file", "test.rdf", NULL,
+      "file", "test-model.rdf", NULL,
 #endif
 #ifdef STORAGE_MYSQL
       "mysql", "test", "host='localhost',database='test'",
@@ -2082,10 +2082,15 @@ main(int argc, char *argv[])
       "tstore", "test", "host='localhost',database='test'",
 #endif
 #ifdef STORAGE_SQLITE
-      "sqlite", "test", "new='yes'",
+      "sqlite", "test-model.db", "new='yes'",
 #endif
        NULL, NULL, NULL
     };
+
+#ifdef STORAGE_FILE
+    /* file storage loads an existing file, so remove that of an earlier run */
+    remove("test-model.rdf");
+#endif
 
     for (i=0; storages[i]; i += 3) {
       if (test_model(world, program, storages[i], storages[i+1], storages[i+2])) {
@@ -2940,12 +2945,12 @@ test_model_cloning(char const *program, librdf_world *world)
   if(!(storage_type && storage_name && storage_options)) {
     /* default is to test bdb disk hashes for cloning */
     storage_type="hashes";
-    storage_name="test";
+    storage_name="test-model";
 #ifdef HAVE_BDB_HASH
     storage_options = "hash-type='bdb',dir='.',write='yes',new='yes',contexts='yes'";
     /* the clones get new names, so remove those of an earlier run */
-    remove_bdb_store("test1");
-    remove_bdb_store("test2");
+    remove_bdb_store("test-model1");
+    remove_bdb_store("test-model2");
 #else
     storage_options = "hash-type='memory',write='yes',new='yes',contexts='yes'";
 #endif
