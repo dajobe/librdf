@@ -303,8 +303,37 @@ AC_ARG_WITH(bdb_dbname, [  --with-bdb-dbname=NAME  Oracle Berkeley DB library na
 bdb_version=unknown
 bdb_available=Missing
 
-# debian multiarch
-multiarch=`dpkg-architecture -qDEB_HOST_MULTIARCH 2>/dev/null`
+# Determine target pointer size to decide whether lib64 should be searched
+AC_COMPUTE_INT([bdb_sizeof_void_p], [sizeof(void *)], [], [bdb_sizeof_void_p=$ac_cv_sizeof_unsigned_long])
+
+# Prefer the compiler's target tuple when cross-compiling or using -m32.
+multiarch=`$CC $CFLAGS -print-multiarch 2>/dev/null` || multiarch=
+if test -z "$multiarch" && test "$cross_compiling" = no; then
+  multiarch=`dpkg-architecture -qDEB_HOST_MULTIARCH 2>/dev/null`
+fi
+
+# Link the exact file so the linker cannot silently skip an incompatible
+# library and resolve -ldb against a different installation.
+AC_DEFUN([REDLAND_BDB_CHECK_LIBFILE], [
+  bdbc_lib_ok=no
+  if test -r "$2"; then
+    bdb_save_CPPFLAGS="$CPPFLAGS"
+    bdb_save_LIBS="$LIBS"
+    if test "X$1" != Xnone -a "X$1" != "X/usr/include"; then
+      CPPFLAGS="-I$1 $CPPFLAGS"
+    fi
+    LIBS="$2 $LIBS"
+    AC_LINK_IFELSE([AC_LANG_PROGRAM([[#include <stdio.h>
+#include <db.h>]], [[db_create(NULL, NULL, 0);]])],
+      [bdbc_lib_ok=yes],
+      [AC_LINK_IFELSE([AC_LANG_PROGRAM([[#include <stdio.h>
+#include <db.h>]], [[db_open(NULL, DB_BTREE, 0, 0, NULL, NULL, NULL);]])],
+        [bdbc_lib_ok=yes],
+        [bdbc_lib_ok=no])])
+    CPPFLAGS="$bdb_save_CPPFLAGS"
+    LIBS="$bdb_save_LIBS"
+  fi
+])
 
 if test "x$bdb_prefix" != "xno" ; then
 
@@ -312,18 +341,8 @@ if test "x$bdb_prefix" != "xno" ; then
     bdb_prefix="none"
   fi
 
-  # Only prefix given - set lib and include
-  if test "X$bdb_prefix" != "Xnone" -a "X$bdb_lib_dir" = "Xnone" -a "X$bdb_include_dir" = "Xnone" ; then
-    bdb_lib_dir="$bdb_prefix/lib"
-    bdb_include_dir="$bdb_prefix/include"
-  fi
-
-  # Nothing given - search
-  if test "X$bdb_prefix" = "Xnone" -a "X$bdb_lib_dir" = "Xnone" -a "X$bdb_include_dir" = "Xnone" -a "X$bdb_dbname" = "Xnone" ; then
-    bdb_prefix="/usr"
-    bdb_lib_dir="/usr/lib"
-    bdb_include_dir="/usr/include"
-
+  # Use the same search order for automatic and user-supplied prefixes.
+  if test "$bdb_lib_dir" = none; then
     extraprefix=
     # OSX fink area added if found and /sw/bin is in the PATH
     if test -d /sw/include -a -d /sw/lib ; then
@@ -334,39 +353,83 @@ if test "x$bdb_prefix" != "xno" ; then
 
     # Sigh!  And this still might not be good enough.
     for bdbc_version in 5.3 5.2 5.1 5.0 4.9 4.8 4.7 4.6 4.5 4.4 4.3 4.2 4.1 4.0 4 3.3 3.2 3.1 3 2; do
-      bdbc_major=`echo $bdbc_version | sed -e 's/^\(.\).*$/\1/'`;
-      bdbc_version2=`echo $bdbc_version | sed -e 's/^\(.\).\(.\)$/\1\2/'`
+      bdbc_major=`echo $bdbc_version | sed -e 's/\..*$//'`
+      bdbc_version2=`echo $bdbc_version | sed -e 's/\.//'`
 
-      for bdbc_prefix in $extraprefix /usr/local/BerkeleyDB.$bdbc_version /usr/local /opt/local /usr; do
-	bdbc_libdir=$bdbc_prefix/lib
+      bdbc_prefixes="$bdb_prefix"
+      if test "$bdb_prefix" = none; then
+        bdbc_prefixes="$extraprefix /usr/local/BerkeleyDB.$bdbc_version /usr/local /opt/local /usr"
+      fi
+      for bdbc_prefix in $bdbc_prefixes; do
+	bdbc_libdirs=
+	if test "X$multiarch" != X; then
+	  bdbc_libdirs="$bdbc_libdirs $bdbc_prefix/lib/$multiarch"
+	fi
+	if test "X$bdb_sizeof_void_p" = X8; then
+	  bdbc_libdirs="$bdbc_libdirs $bdbc_prefix/lib64 $bdbc_prefix/lib64/db$bdbc_version $bdbc_prefix/lib64/db$bdbc_version2"
+	fi
+	bdbc_libdirs="$bdbc_libdirs $bdbc_prefix/lib $bdbc_prefix/lib/db$bdbc_version $bdbc_prefix/lib/db$bdbc_version2"
 
-	for bdbc_incdir in $bdbc_prefix/include/db$bdbc_version $bdbc_prefix/include/db$bdbc_version2 $bdbc_prefix/include/db$bdbc_major $bdbc_prefix/include ; do
-	  if test -r $bdbc_incdir/db.h ; then
-	    header_bdbc_version=`sed -ne 's/^.*DB_VERSION_STRING.*Berkeley DB \(...\).*/\1/p' $bdbc_incdir/db.h`
-	    if test "X$header_bdbc_version" = "X$bdbc_version" ; then 
-	      for bdbc_name in db-$bdbc_version db$bdbc_version db-$bdbc_version2 db$bdbc_version2; do
-	        bdbc_libdir_multiarch=
-	        if test "X$multiarch" != X; then
-	          bdbc_libdir_multiarch=$bdbc_libdir/$multiarch
-	        fi
-	        for bdbc_libdir2 in $bdbc_libdir_multiarch $bdbc_libdir $bdbc_libdir/db$bdbc_version $bdbc_libdir/db$bdbc_version2; do
-		  if test -r $bdbc_libdir2/lib$bdbc_name.a -o -r $bdbc_libdir2/lib$bdbc_name.so -o -r $bdbc_libdir2/lib$bdbc_name.dylib; then
-		    bdb_version=$bdbc_version
-		    bdb_prefix=$bdbc_prefix
-		    bdb_include_dir=$bdbc_incdir
-		    bdb_lib_dir=$bdbc_libdir2
-		    bdb_dbname=$bdbc_name
-		    break 5
-		  fi
-	        done
+	bdbc_includes="$bdb_include_dir"
+	if test "$bdb_include_dir" = none; then
+	  bdbc_includes="$bdbc_prefix/include/db$bdbc_version $bdbc_prefix/include/db$bdbc_version2 $bdbc_prefix/include/db$bdbc_major $bdbc_prefix/include"
+	fi
+	for bdbc_incdir in $bdbc_includes; do
+	  if test -r "$bdbc_incdir/db.h" ; then
+	    changequote(<<, >>)dnl
+	    header_bdbc_version=`sed -ne 's/^.*DB_VERSION_STRING.*Berkeley DB \([0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' "$bdbc_incdir/db.h"`
+	    changequote([, ])dnl
+	    if test "X$header_bdbc_version" = "X$bdbc_version" ; then
+	      bdbc_names="db-$bdbc_version db$bdbc_version db-$bdbc_version2 db$bdbc_version2"
+	      if test "$bdb_dbname" != none; then
+		bdbc_names="$bdb_dbname"
+	      elif test "X$bdbc_incdir" = "X$bdbc_prefix/include" ; then
+		bdbc_names="$bdbc_names db"
+	      fi
+	      for bdbc_libdir2 in $bdbc_libdirs; do
+		if test ! -d "$bdbc_libdir2" ; then
+		  continue
+		fi
+		for bdbc_name in $bdbc_names; do
+		  for bdbc_ext in so dylib a; do
+		    REDLAND_BDB_CHECK_LIBFILE([$bdbc_incdir], [$bdbc_libdir2/lib$bdbc_name.$bdbc_ext])
+		    if test "X$bdbc_lib_ok" = Xyes ; then
+		      bdb_version=$bdbc_version
+		      bdb_prefix=$bdbc_prefix
+		      bdb_include_dir=$bdbc_incdir
+		      bdb_lib_dir=$bdbc_libdir2
+		      bdb_dbname=$bdbc_name
+		      break 6
+		    fi
+		  done
+		done
 	      done
 	    fi
 	  fi
 
 	done
-       done
-     done
+      done
+    done
 
+  fi
+
+  # Retain the conventional defaults for layouts with unknown versions.
+  if test "$bdb_prefix" = none; then
+    bdb_prefix=/usr
+  fi
+  if test "$bdb_include_dir" = none; then
+    bdb_include_dir="$bdb_prefix/include"
+  fi
+  if test "$bdb_lib_dir" = none; then
+    bdb_lib_dir="$bdb_prefix/lib"
+    if test "$bdb_sizeof_void_p" = 8; then
+      for bdbc_file in "$bdb_prefix"/lib64/libdb*.so "$bdb_prefix"/lib64/libdb*.a "$bdb_prefix"/lib64/libdb*.dylib; do
+        if test -r "$bdbc_file"; then
+          bdb_lib_dir="$bdb_prefix/lib64"
+          break
+        fi
+      done
+    fi
   fi
 
   AC_MSG_CHECKING([Oracle Berkeley DB (BDB) version])
@@ -389,7 +452,14 @@ if test "x$bdb_prefix" != "xno" ; then
       # Yuck, yuck, yuck - can't they create a bdb-config program like GNOME?
       dnl need to change quotes to allow square brackets
       changequote(<<, >>)dnl
-      bdb_dbname=`cd $bdb_lib_dir; ls -1 libdb[-0-9.]*.a libdb[-0-9.]*.{so,dylib}* 2>/dev/null | sed -e 's/^lib//' -e 's/\.a$//' -e 's/\.so.*$//' -e 's/\.dylib.*$//' | head -1`
+      if test -d "$bdb_lib_dir"; then
+        bdb_dbname=`cd "$bdb_lib_dir" && ls -1 libdb[-0-9.]*.a libdb[-0-9.]*.so* libdb[-0-9.]*.dylib* 2>/dev/null | sed -e 's/^lib//' -e 's/\.a$//' -e 's/\.so.*$//' -e 's/\.dylib.*$//' | head -1`
+        if test "X$bdb_dbname" = X; then
+          bdb_dbname=`cd "$bdb_lib_dir" && ls -1 libdb.a libdb.so* libdb.dylib* 2>/dev/null | sed -e 's/^lib//' -e 's/\.a$//' -e 's/\.so.*$//' -e 's/\.dylib.*$//' | head -1`
+        fi
+      else
+        bdb_dbname=
+      fi
       changequote([, ])dnl
       if test "X$bdb_dbname" = X; then
 	AC_MSG_WARN(Cannot find the BDB library name from the files in $bdb_lib_dir)
