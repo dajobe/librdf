@@ -605,10 +605,10 @@ librdf_query_results_to_file_handle(librdf_query_results *query_results,
  *
  * Write a query results to a file.
  * 
- * A query results format can be named, have a mime type, or
- * identified by a URI, all of which are optional.  The default
- * query results format will be used if @name, @mime_type and @format_uri
- * are all NULL.
+ * A query results format can have a mime type or be identified by a
+ * URI, both of which are optional.  The default query results format
+ * will be used if @mime_type and @format_uri are both NULL.  To
+ * select a format by name, use librdf_query_results_to_file_handle2().
  *
  * librdf_query_results_formats_enumerate() returns information on
  * the known query results names, labels and URIs.
@@ -640,8 +640,9 @@ librdf_query_results_to_file2(librdf_query_results *query_results,
     return 1;
   }
 
-  status = librdf_query_results_to_file_handle2(query_results, fh, 
-                                                name, mime_type,
+  status = librdf_query_results_to_file_handle2(query_results, fh,
+                                                NULL /* format name */,
+                                                mime_type,
                                                 format_uri, base_uri);
   /* a full disk may only show up when the last of the output is written */
   if(ferror(fh))
@@ -658,14 +659,13 @@ librdf_query_results_to_file2(librdf_query_results *query_results,
  * librdf_query_results_to_file:
  * @query_results: #librdf_query_results object
  * @name: filename to write to
- * @format_uri: URI of syntax to format to
+ * @format_uri: URI of syntax to format to (or NULL)
  * @base_uri: Base URI of output formatted syntax (or NULL)
  *
  * Write a query results to a file.
  * 
- * A query results format can be named, have a mime type, or
- * identified by a URI, all of which are optional.  The default
- * query results format will be used if @format_uri is NULL.
+ * The default query results format will be used if @format_uri is
+ * NULL.
  *
  * librdf_query_results_formats_enumerate() returns information on
  * the known query results names, labels and URIs.

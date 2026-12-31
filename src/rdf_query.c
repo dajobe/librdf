@@ -660,6 +660,10 @@ librdf_query_set_offset(librdf_query *query, int offset)
 
 #ifdef STANDALONE
 
+#if defined(HAVE_MKSTEMP) && defined(HAVE_UNISTD_H)
+#include <unistd.h>
+#endif
+
 /* one more prototype */
 int main(int argc, char *argv[]);
 
@@ -689,6 +693,7 @@ main(int argc, char *argv[])
   size_t string_length;
   unsigned char *string;
   const char *query_string=QUERY_STRING;
+  int failures = 0;
   int i;
   
   world=librdf_new_world();
@@ -816,6 +821,26 @@ main(int argc, char *argv[])
   librdf_free_query_results(results);
 
 
+#if defined(HAVE_MKSTEMP) && defined(HAVE_UNISTD_H)
+  /* The filename must not be passed to the formatter as a format name. */
+  {
+    char filename[] = "rdf_query_test.XXXXXX";
+    int fd = mkstemp(filename);
+    if(fd < 0)
+      return 1;
+    close(fd);
+    results = librdf_model_query_execute(model, query);
+    if(!results || librdf_query_results_to_file2(results, filename,
+                                                 NULL, NULL, NULL)) {
+      fprintf(stderr, "%s: Failed to write query results to a file\n", program);
+      failures++;
+    }
+    if(results)
+      librdf_free_query_results(results);
+    remove(filename);
+  }
+#endif
+
   fprintf(stdout, "%s: Freeing query\n", program);
   librdf_free_query(query);
 
@@ -823,9 +848,8 @@ main(int argc, char *argv[])
   librdf_free_storage(storage);
 
   librdf_free_world(world);
-  
-  /* keep gcc -Wall happy */
-  return(0);
+
+  return failures ? 1 : 0;
 }
 
 #endif
