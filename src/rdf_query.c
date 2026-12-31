@@ -552,7 +552,16 @@ librdf_query_remove_query_result(librdf_query *query,
  * 
  * Runs the query against the (previously registered) model
  * and returns a #librdf_query_results for the result objects.
- * 
+ *
+ * A query can be executed again, on the same or another model, while
+ * earlier results are in use.  With the Rasqal query languages, such as
+ * "sparql", each #librdf_query_results is independent and can be read and
+ * freed in any order.  The "vsparql" query language does not support this:
+ * it logs an error and returns NULL until the earlier results are freed.
+ *
+ * Before Redland 1.0.18, executing a Rasqal query again made the earlier
+ * results invalid.
+ *
  * Return value:  #librdf_query_results or NULL on failure
  **/
 librdf_query_results*
@@ -601,6 +610,9 @@ librdf_query_get_limit(librdf_query *query)
  *
  * This is the limit given in the query on the number of results allowed.
  *
+ * Set this before calling librdf_query_execute().  With the Rasqal query
+ * languages it does not change results that already exist.
+ *
  * Return value: non-0 on failure
  **/
 int
@@ -643,6 +655,9 @@ librdf_query_get_offset(librdf_query *query)
  * Set the query-specified offset on results.
  *
  * This is the offset given in the query on the number of results allowed.
+ *
+ * Set this before calling librdf_query_execute().  With the Rasqal query
+ * languages it does not change results that already exist.
  *
  * Return value: non-0 on failure
  **/
@@ -875,6 +890,255 @@ test_graph_queries(librdf_world* world, const char* program)
 }
 
 
+/* Overlapping execution tests: the models have different subjects and sizes,
+ * and the query is a join so that it reads the model for every result.
+ */
+#define OVERLAP_A_PREFIX "http://example.org/a"
+#define OVERLAP_A_COUNT 3
+#define OVERLAP_A_DATA "@prefix ex: <http://example.org/> .\
+ex:a1 a ex:T ; ex:p ex:o .\
+ex:a2 a ex:T ; ex:p ex:o .\
+ex:a3 a ex:T ; ex:p ex:o .\
+"
+#define OVERLAP_B_PREFIX "http://example.org/b"
+#define OVERLAP_B_COUNT 2
+#define OVERLAP_B_DATA "@prefix ex: <http://example.org/> .\
+ex:b1 a ex:T ; ex:p ex:o .\
+ex:b2 a ex:T ; ex:p ex:o .\
+"
+#define OVERLAP_WHERE "WHERE { ?x a ex:T . ?x ex:p ?y }"
+#define OVERLAP_SELECT GRAPH_QUERY_PREFIX "SELECT ?x " OVERLAP_WHERE
+#define OVERLAP_CONSTRUCT GRAPH_QUERY_PREFIX \
+  "CONSTRUCT { ?x ex:q ?y } " OVERLAP_WHERE
+
+
+static librdf_model*
+new_overlap_model(librdf_world* world, const char* content)
+{
+  librdf_storage* storage;
+  librdf_model* model = NULL;
+  librdf_parser* parser = NULL;
+  librdf_uri* base_uri = NULL;
+
+  storage = librdf_new_storage(world, "memory", NULL, NULL);
+  if(storage) {
+    model = librdf_new_model(world, storage, NULL);
+    /* the model has its own reference */
+    librdf_free_storage(storage);
+  }
+
+  base_uri = librdf_new_uri(world, (const unsigned char*)DATA_BASE_URI);
+  parser = librdf_new_parser(world, DATA_LANGUAGE, NULL, NULL);
+  if(model &&
+     (!base_uri || !parser ||
+      librdf_parser_parse_string_into_model(parser,
+                                            (const unsigned char*)content,
+                                            base_uri, model))) {
+    librdf_free_model(model);
+    model = NULL;
+  }
+
+  if(parser)
+    librdf_free_parser(parser);
+  if(base_uri)
+    librdf_free_uri(base_uri);
+
+  return model;
+}
+
+
+static int
+node_has_uri_prefix(librdf_node* node, const char* prefix)
+{
+  return node && librdf_node_is_resource(node) &&
+         !strncmp((const char*)librdf_uri_as_string(librdf_node_get_uri(node)),
+                  prefix, strlen(prefix));
+}
+
+
+/* Check that there are exactly count more results, all with ?x starting with
+ * prefix, reading only the first max if it is not negative.
+ * Return non-0 on failure
+ */
+static int
+check_results(const char* program, const char* label,
+              librdf_query_results* results, const char* prefix,
+              int count, int max)
+{
+  int seen = 0;
+  int rc = 0;
+
+  if(!results) {
+    fprintf(stderr, "%s: %s: no query results\n", program, label);
+    return 1;
+  }
+
+  while((max < 0 || seen < max) && !librdf_query_results_finished(results)) {
+    librdf_node* node;
+
+    node = librdf_query_results_get_binding_value_by_name(results, "x");
+    if(!node_has_uri_prefix(node, prefix)) {
+      fprintf(stderr, "%s: %s: wrong value for result %d\n", program, label,
+              seen);
+      rc = 1;
+    }
+    if(node)
+      librdf_free_node(node);
+
+    seen++;
+    librdf_query_results_next(results);
+  }
+
+  if(seen != count) {
+    fprintf(stderr, "%s: %s: got %d results, expected %d\n", program, label,
+            seen, count);
+    rc = 1;
+  }
+
+  return rc;
+}
+
+
+/* Return the number of tests of executing a query again that failed */
+static int
+test_overlapping_queries(librdf_world* world, const char* program)
+{
+  librdf_model* model_a;
+  librdf_model* model_b;
+  librdf_query* query = NULL;
+  librdf_query_results* first;
+  librdf_query_results* second;
+  librdf_stream* stream = NULL;
+  int failures = 0;
+  int count;
+
+  fprintf(stdout, "%s: Executing a query again with live results\n", program);
+
+  model_a = new_overlap_model(world, OVERLAP_A_DATA);
+  model_b = new_overlap_model(world, OVERLAP_B_DATA);
+  if(model_a && model_b)
+    query = librdf_new_query(world, QUERY_LANGUAGE, NULL,
+                             (const unsigned char*)OVERLAP_SELECT, NULL);
+  if(!query) {
+    fprintf(stderr, "%s: Failed to create overlapping query test\n", program);
+    failures++;
+    goto tidy;
+  }
+
+  /* Interleave reading results from two models */
+  first = librdf_model_query_execute(model_a, query);
+  failures += check_results(program, "first, start", first,
+                            OVERLAP_A_PREFIX, 1, 1);
+  second = librdf_model_query_execute(model_b, query);
+  failures += check_results(program, "second, start", second,
+                            OVERLAP_B_PREFIX, 1, 1);
+  failures += check_results(program, "first, rest", first,
+                            OVERLAP_A_PREFIX, OVERLAP_A_COUNT - 1, -1);
+  /* Freeing the old results must not end the new ones */
+  librdf_free_query_results(first);
+  failures += check_results(program, "second, rest", second,
+                            OVERLAP_B_PREFIX, OVERLAP_B_COUNT - 1, -1);
+
+  /* Execute again with only the second results live, then free those first */
+  first = librdf_model_query_execute(model_a, query);
+  librdf_free_query_results(second);
+  failures += check_results(program, "after freeing second", first,
+                            OVERLAP_A_PREFIX, OVERLAP_A_COUNT, -1);
+  librdf_free_query_results(first);
+
+  /* A new limit or offset must only change later results */
+  librdf_free_query(query);
+  query = librdf_new_query(world, QUERY_LANGUAGE, NULL,
+                           (const unsigned char*)OVERLAP_SELECT " ORDER BY ?x",
+                           NULL);
+  if(!query) {
+    failures++;
+    goto tidy;
+  }
+  first = librdf_model_query_execute(model_a, query);
+  librdf_query_set_limit(query, 1);
+  librdf_query_set_offset(query, 1);
+  second = librdf_model_query_execute(model_b, query);
+  if(librdf_query_get_limit(query) != 1 ||
+     librdf_query_get_offset(query) != 1) {
+    fprintf(stderr, "%s: query did not return the limit and offset set\n",
+            program);
+    failures++;
+  }
+  failures += check_results(program, "before limit", first,
+                            OVERLAP_A_PREFIX, OVERLAP_A_COUNT, -1);
+  failures += check_results(program, "with limit", second,
+                            OVERLAP_B_PREFIX "2", 1, -1);
+  librdf_free_query_results(first);
+  librdf_free_query_results(second);
+
+  librdf_query_set_limit(query, -1);
+  librdf_query_set_offset(query, -1);
+
+  /* Results must work after the query is freed */
+  first = librdf_model_query_execute(model_a, query);
+  second = librdf_model_query_execute(model_b, query);
+  librdf_free_query(query);
+  query = NULL;
+  failures += check_results(program, "second, query freed", second,
+                            OVERLAP_B_PREFIX, OVERLAP_B_COUNT, -1);
+  librdf_free_query_results(second);
+  failures += check_results(program, "first, query freed", first,
+                            OVERLAP_A_PREFIX, OVERLAP_A_COUNT, -1);
+  librdf_free_query_results(first);
+
+  /* A stream must work after its results and query are freed */
+  query = librdf_new_query(world, QUERY_LANGUAGE, NULL,
+                           (const unsigned char*)OVERLAP_CONSTRUCT, NULL);
+  first = query ? librdf_model_query_execute(model_a, query) : NULL;
+  if(first)
+    stream = librdf_query_results_as_stream(first);
+  librdf_free_query_results(first);
+  librdf_free_model(model_a);
+  model_a = NULL;
+  second = query ? librdf_model_query_execute(model_b, query) : NULL;
+  librdf_free_model(model_b);
+  model_b = NULL;
+  if(!second)
+    failures++;
+  librdf_free_query_results(second);
+  if(query)
+    librdf_free_query(query);
+  query = NULL;
+
+  count = 0;
+  while(stream && !librdf_stream_end(stream)) {
+    librdf_statement* statement = librdf_stream_get_object(stream);
+
+    if(!statement ||
+       !node_has_uri_prefix(librdf_statement_get_subject(statement),
+                            OVERLAP_A_PREFIX)) {
+      fprintf(stderr, "%s: wrong statement %d in stream\n", program, count);
+      failures++;
+    }
+    count++;
+    librdf_stream_next(stream);
+  }
+  if(count != OVERLAP_A_COUNT) {
+    fprintf(stderr, "%s: stream returned %d statements, expected %d\n",
+            program, count, OVERLAP_A_COUNT);
+    failures++;
+  }
+  if(stream)
+    librdf_free_stream(stream);
+
+  tidy:
+  if(query)
+    librdf_free_query(query);
+  if(model_a)
+    librdf_free_model(model_a);
+  if(model_b)
+    librdf_free_model(model_b);
+
+  return failures;
+}
+
+
 int
 main(int argc, char *argv[]) 
 {
@@ -1045,6 +1309,7 @@ main(int argc, char *argv[])
   librdf_free_storage(storage);
 
   failures += test_graph_queries(world, program);
+  failures += test_overlapping_queries(world, program);
 
   librdf_free_world(world);
 

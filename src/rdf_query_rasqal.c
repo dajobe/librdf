@@ -49,16 +49,51 @@
 typedef struct
 {
   librdf_query *query;        /* librdf query object */
-  librdf_model *model;
   rasqal_query *rq;
-  rasqal_query_results *results;
+  int rq_in_use;             /* non-0 when an execution is using rq */
   char *language;            /* rasqal query language name to use */
   unsigned char *query_string;
   librdf_uri *uri;           /* base URI or NULL */
 
+  /* limit and offset for later executions, if set by the user */
+  int limit;
+  int limit_is_set;
+  int offset;
+  int offset_is_set;
+
   int errors;
   int warnings;
 } librdf_query_rasqal_context;
+
+
+/*
+ * One execution of a query, shared by the query results and any streams
+ * made from them.
+ *
+ * Rasqal evaluates lazily and keeps the evaluation state, such as variable
+ * values, in the rasqal_query, so executions that overlap must each have
+ * their own.  This is also the rasqal_query user data, since Rasqal can make
+ * a triples source at any time during the evaluation and it must use the
+ * model of the same execution.
+ */
+typedef struct
+{
+  int usage;
+  librdf_query *query;        /* counted reference */
+  librdf_model *model;        /* counted reference */
+  rasqal_query *rq;           /* owned unless it is the query context's rq */
+  rasqal_query_results *results;
+} librdf_query_rasqal_execution;
+
+
+typedef struct
+{
+  librdf_query_results base;  /* must be first */
+  librdf_query_rasqal_execution *execution;
+} librdf_query_rasqal_results;
+
+#define LIBRDF_QUERY_RASQAL_EXECUTION(query_results) \
+  (((librdf_query_rasqal_results*)(query_results))->execution)
 
 
 /* prototypes for local functions */
@@ -121,8 +156,6 @@ librdf_query_rasqal_init(librdf_query* query,
   if(!context->rq)
     return 1;
 
-  rasqal_query_set_user_data(context->rq, query);
-
   rasqal_world_set_log_handler(query->world->rasqal_world_ptr, query->world,
                                librdf_query_rasqal_log_handler);
 
@@ -133,8 +166,11 @@ librdf_query_rasqal_init(librdf_query* query,
   strcpy((char*)query_string_copy, (const char*)query_string);
 
   context->query_string=query_string_copy;
-  if(base_uri)
+  if(base_uri) {
     context->uri=librdf_new_uri_from_uri(base_uri);
+    if(!context->uri)
+      return 1;
+  }
 
   return 0;
 }
@@ -153,9 +189,6 @@ librdf_query_rasqal_terminate(librdf_query* query)
 
   if(context->uri)
     librdf_free_uri(context->uri);
-
-  if(context->model)
-    librdf_free_model(context->model);
 }
 
 
@@ -274,7 +307,6 @@ redland_node_to_rasqal_literal(librdf_world* world, librdf_node *node)
 
 typedef struct {
   librdf_world *world;
-  librdf_query *query;
   librdf_model *model;
 } rasqal_redland_triples_source_user_data;
 
@@ -289,13 +321,12 @@ rasqal_redland_new_triples_source(rasqal_query* rdf_query,
   librdf_world *world=(librdf_world*)factory_user_data;
   rasqal_redland_triples_source_user_data* rtsc=(rasqal_redland_triples_source_user_data*)user_data;
   raptor_sequence *seq;
-  librdf_query_rasqal_context *context;
+  librdf_query_rasqal_execution *execution;
   librdf_iterator* cit;
 
+  execution = (librdf_query_rasqal_execution*)rasqal_query_get_user_data(rdf_query);
   rtsc->world = world;
-  rtsc->query = (librdf_query*)rasqal_query_get_user_data(rdf_query);
-  context = (librdf_query_rasqal_context*)rtsc->query->context;
-  rtsc->model = context->model;
+  rtsc->model = execution->model;
 
   seq = rasqal_query_get_data_graph_sequence(rdf_query);
   
@@ -759,39 +790,107 @@ rasqal_redland_init_triples_match(rasqal_triples_match* rtm,
 }
 
 
+/* Remove a reference to an execution and free it if that was the last */
+static void
+librdf_query_rasqal_free_execution(librdf_query_rasqal_execution* execution)
+{
+  librdf_query_rasqal_context *context;
+
+  if(--execution->usage)
+    return;
+
+  context = (librdf_query_rasqal_context*)execution->query->context;
+
+  if(execution->results)
+    rasqal_free_query_results(execution->results);
+
+  if(execution->rq) {
+    if(execution->rq == context->rq) {
+      rasqal_query_set_user_data(context->rq, NULL);
+      context->rq_in_use = 0;
+    } else
+      rasqal_free_query(execution->rq);
+  }
+
+  /* after the results, which can have open streams on the model */
+  librdf_free_model(execution->model);
+
+  /* last, since this can free the context */
+  librdf_free_query(execution->query);
+
+  LIBRDF_FREE(librdf_query_rasqal_execution, execution);
+}
+
+
 static librdf_query_results*
 librdf_query_rasqal_execute(librdf_query* query, librdf_model* model)
 {
   librdf_query_rasqal_context *context=(librdf_query_rasqal_context*)query->context;
-  librdf_query_results* results;
+  librdf_query_rasqal_execution* execution;
+  librdf_query_rasqal_results* results;
 
-  if (context->model)
-    librdf_free_model(context->model);
+  execution = LIBRDF_CALLOC(librdf_query_rasqal_execution*, 1,
+                            sizeof(*execution));
+  if(!execution)
+    return NULL;
+
+  execution->usage = 1;
+  execution->query = query;
+  query->usage++;
   /* model is always non-NULL */
-  context->model = model;
+  execution->model = model;
   librdf_model_add_reference(model);
 
-  /* This assumes raptor's URI implementation is librdf_uri */
-  if(rasqal_query_prepare(context->rq, context->query_string, 
-                          (raptor_uri*)context->uri))
-    return NULL;
-
-  if(context->results)
-    rasqal_free_query_results(context->results);
-  
-  context->results=rasqal_query_execute(context->rq);
-  if(!context->results)
-    return NULL;
-  
-  results = LIBRDF_MALLOC(librdf_query_results*, sizeof(*results));
-  if(!results) {
-    rasqal_free_query_results(context->results);
-    context->results=NULL;
+  if(!context->rq_in_use) {
+    execution->rq = context->rq;
+    context->rq_in_use = 1;
   } else {
-    results->query=query;
+    /* Earlier results are still using the query's own rasqal_query */
+    execution->rq = rasqal_new_query(query->world->rasqal_world_ptr,
+                                     context->language, NULL);
+    if(!execution->rq)
+      goto failed;
   }
-  
-  return results;
+
+  rasqal_query_set_user_data(execution->rq, execution);
+
+  /* Capture Rasqal's default base once, even if a later execution
+   * prepares another query after a change of working directory. */
+  if(!context->uri) {
+    context->uri = librdf_new_uri_from_filename(query->world, "");
+    if(!context->uri)
+      goto failed;
+  }
+
+  /* This does nothing if the rasqal_query is already prepared.
+   * This assumes raptor's URI implementation is librdf_uri
+   */
+  if(rasqal_query_prepare(execution->rq, context->query_string,
+                          (raptor_uri*)context->uri))
+    goto failed;
+
+  /* Rasqal has nowhere to store these until the query is prepared */
+  if(context->limit_is_set)
+    rasqal_query_set_limit(execution->rq, context->limit);
+  if(context->offset_is_set)
+    rasqal_query_set_offset(execution->rq, context->offset);
+
+  execution->results = rasqal_query_execute(execution->rq);
+  if(!execution->results)
+    goto failed;
+
+  results = LIBRDF_CALLOC(librdf_query_rasqal_results*, 1, sizeof(*results));
+  if(!results)
+    goto failed;
+
+  results->base.query = query;
+  results->execution = execution;
+
+  return &results->base;
+
+  failed:
+  librdf_query_rasqal_free_execution(execution);
+  return NULL;
 }
 
 
@@ -799,6 +898,10 @@ static int
 librdf_query_rasqal_get_limit(librdf_query* query)
 {
   librdf_query_rasqal_context *context=(librdf_query_rasqal_context*)query->context;
+
+  if(context->limit_is_set)
+    return context->limit;
+
   return rasqal_query_get_limit(context->rq);
 }
 
@@ -807,7 +910,13 @@ static int
 librdf_query_rasqal_set_limit(librdf_query* query, int limit)
 {
   librdf_query_rasqal_context *context=(librdf_query_rasqal_context*)query->context;
-  rasqal_query_set_limit(context->rq, limit);
+
+  /* Applied by the next execution.  Rasqal checks the limit while
+   * returning results, so do not change it for existing results.
+   */
+  context->limit = limit;
+  context->limit_is_set = 1;
+
   return 0;
 }
 
@@ -816,6 +925,10 @@ static int
 librdf_query_rasqal_get_offset(librdf_query* query)
 {
   librdf_query_rasqal_context *context=(librdf_query_rasqal_context*)query->context;
+
+  if(context->offset_is_set)
+    return context->offset;
+
   return rasqal_query_get_offset(context->rq);
 }
 
@@ -824,7 +937,13 @@ static int
 librdf_query_rasqal_set_offset(librdf_query* query, int offset)
 {
   librdf_query_rasqal_context *context=(librdf_query_rasqal_context*)query->context;
-  rasqal_query_set_offset(context->rq, offset);
+
+  /* Applied by the next execution.  Rasqal checks the offset while
+   * returning results, so do not change it for existing results.
+   */
+  context->offset = offset;
+  context->offset_is_set = 1;
+
   return 0;
 }
 
@@ -832,35 +951,26 @@ librdf_query_rasqal_set_offset(librdf_query* query, int offset)
 static int
 librdf_query_rasqal_results_get_count(librdf_query_results *query_results)
 {
-  librdf_query *query=query_results->query;
-  librdf_query_rasqal_context *context=(librdf_query_rasqal_context*)query->context;
-  return rasqal_query_results_get_count(context->results);
+  librdf_query_rasqal_execution *execution=LIBRDF_QUERY_RASQAL_EXECUTION(query_results);
+  return rasqal_query_results_get_count(execution->results);
 }
 
 
 static int
 librdf_query_rasqal_results_next(librdf_query_results *query_results)
 {
-  librdf_query *query=query_results->query;
-  librdf_query_rasqal_context *context=(librdf_query_rasqal_context*)query->context;
+  librdf_query_rasqal_execution *execution=LIBRDF_QUERY_RASQAL_EXECUTION(query_results);
 
-  if(!context->results)
-    return 1;
-  
-  return rasqal_query_results_next(context->results);
+  return rasqal_query_results_next(execution->results);
 }
 
 
 static int
 librdf_query_rasqal_results_finished(librdf_query_results *query_results)
 {
-  librdf_query *query=query_results->query;
-  librdf_query_rasqal_context *context=(librdf_query_rasqal_context*)query->context;
+  librdf_query_rasqal_execution *execution=LIBRDF_QUERY_RASQAL_EXECUTION(query_results);
 
-  if(!context->results)
-    return 1;
-  
-  return rasqal_query_results_finished(context->results);
+  return rasqal_query_results_finished(execution->results);
 }
 
 
@@ -870,23 +980,20 @@ librdf_query_rasqal_results_get_bindings(librdf_query_results *query_results,
                                          librdf_node **values)
 {
   librdf_query *query=query_results->query;
-  librdf_query_rasqal_context *context=(librdf_query_rasqal_context*)query->context;
+  librdf_query_rasqal_execution *execution=LIBRDF_QUERY_RASQAL_EXECUTION(query_results);
   rasqal_literal **literals;
   int rc;
   int i;
 
-  if(!context->results)
-    return 1;
-  
   if(values) {
-    rc=rasqal_query_results_get_bindings(context->results, (const unsigned char ***)names, &literals);
+    rc=rasqal_query_results_get_bindings(execution->results, (const unsigned char ***)names, &literals);
   } else
-    rc=rasqal_query_results_get_bindings(context->results, (const unsigned char ***)names, NULL);
+    rc=rasqal_query_results_get_bindings(execution->results, (const unsigned char ***)names, NULL);
 
   if(rc || !values)
     return rc;
 
-  for(i=0; i<rasqal_query_results_get_bindings_count(context->results); i++)
+  for(i=0; i<rasqal_query_results_get_bindings_count(execution->results); i++)
     values[i]=rasqal_literal_to_redland_node(query->world, literals[i]);
 
   return 0;
@@ -897,10 +1004,10 @@ static librdf_node*
 librdf_query_rasqal_results_get_binding_value(librdf_query_results *query_results, int offset)
 {
   librdf_query *query=query_results->query;
-  librdf_query_rasqal_context *context=(librdf_query_rasqal_context*)query->context;
+  librdf_query_rasqal_execution *execution=LIBRDF_QUERY_RASQAL_EXECUTION(query_results);
   rasqal_literal* literal;
 
-  literal=rasqal_query_results_get_binding_value(context->results, offset);
+  literal=rasqal_query_results_get_binding_value(execution->results, offset);
 
   return rasqal_literal_to_redland_node(query->world, literal);
 }
@@ -909,13 +1016,9 @@ librdf_query_rasqal_results_get_binding_value(librdf_query_results *query_result
 static const char*
 librdf_query_rasqal_results_get_binding_name(librdf_query_results *query_results, int offset)
 {
-  librdf_query *query=query_results->query;
-  librdf_query_rasqal_context *context=(librdf_query_rasqal_context*)query->context;
+  librdf_query_rasqal_execution *execution=LIBRDF_QUERY_RASQAL_EXECUTION(query_results);
 
-  if(!context->results)
-    return NULL;
-  
-  return (const char*)rasqal_query_results_get_binding_name(context->results, offset);
+  return (const char*)rasqal_query_results_get_binding_name(execution->results, offset);
 }
 
 
@@ -923,13 +1026,10 @@ static librdf_node*
 librdf_query_rasqal_results_get_binding_value_by_name(librdf_query_results *query_results, const char *name)
 {
   librdf_query *query=query_results->query;
-  librdf_query_rasqal_context *context=(librdf_query_rasqal_context*)query->context;
+  librdf_query_rasqal_execution *execution=LIBRDF_QUERY_RASQAL_EXECUTION(query_results);
   rasqal_literal* literal;
 
-  if(!context->results)
-    return NULL;
-  
-  literal=rasqal_query_results_get_binding_value_by_name(context->results, (const unsigned char*)name);
+  literal=rasqal_query_results_get_binding_value_by_name(execution->results, (const unsigned char*)name);
 
   return rasqal_literal_to_redland_node(query->world, literal);
 }
@@ -938,99 +1038,70 @@ librdf_query_rasqal_results_get_binding_value_by_name(librdf_query_results *quer
 static int
 librdf_query_rasqal_results_get_bindings_count(librdf_query_results *query_results)
 {
-  librdf_query *query=query_results->query;
-  librdf_query_rasqal_context *context=(librdf_query_rasqal_context*)query->context;
+  librdf_query_rasqal_execution *execution=LIBRDF_QUERY_RASQAL_EXECUTION(query_results);
 
-  if(!context->results)
-    return 1;
-  
-  return rasqal_query_results_get_bindings_count(context->results);
+  return rasqal_query_results_get_bindings_count(execution->results);
 }
 
 
 static void
 librdf_query_rasqal_free_results(librdf_query_results* query_results)
 {
-  librdf_query *query=query_results->query;
-  librdf_query_rasqal_context *context=(librdf_query_rasqal_context*)query->context;
+  librdf_query_rasqal_execution *execution=LIBRDF_QUERY_RASQAL_EXECUTION(query_results);
 
-  if(!context->results)
-    return;
-  
-  rasqal_free_query_results(context->results);
-  context->results=NULL;
+  /* the base struct is freed by librdf_free_query_results() */
+  librdf_query_rasqal_free_execution(execution);
 }
 
 
 static int
 librdf_query_rasqal_results_is_bindings(librdf_query_results* query_results)
 {
-  librdf_query *query=query_results->query;
-  librdf_query_rasqal_context *context=(librdf_query_rasqal_context*)query->context;
+  librdf_query_rasqal_execution *execution=LIBRDF_QUERY_RASQAL_EXECUTION(query_results);
 
-  if(!context->results)
-    return 1;
-  
-  return rasqal_query_results_is_bindings(context->results);
+  return rasqal_query_results_is_bindings(execution->results);
 }
   
 
 static int
 librdf_query_rasqal_results_is_boolean(librdf_query_results* query_results)
 {
-  librdf_query *query=query_results->query;
-  librdf_query_rasqal_context *context=(librdf_query_rasqal_context*)query->context;
+  librdf_query_rasqal_execution *execution=LIBRDF_QUERY_RASQAL_EXECUTION(query_results);
 
-  if(!context->results)
-    return 1;
-  
-  return rasqal_query_results_is_boolean(context->results);
+  return rasqal_query_results_is_boolean(execution->results);
 }
 
 
 static int
 librdf_query_rasqal_results_is_graph(librdf_query_results* query_results)
 {
-  librdf_query *query=query_results->query;
-  librdf_query_rasqal_context *context=(librdf_query_rasqal_context*)query->context;
+  librdf_query_rasqal_execution *execution=LIBRDF_QUERY_RASQAL_EXECUTION(query_results);
 
-  if(!context->results)
-    return 1;
-  
-  return rasqal_query_results_is_graph(context->results);
+  return rasqal_query_results_is_graph(execution->results);
 }
 
 
 static int
 librdf_query_rasqal_results_is_syntax(librdf_query_results* query_results)
 {
-  librdf_query *query=query_results->query;
-  librdf_query_rasqal_context *context=(librdf_query_rasqal_context*)query->context;
+  librdf_query_rasqal_execution *execution=LIBRDF_QUERY_RASQAL_EXECUTION(query_results);
 
-  if(!context->results)
-    return 1;
-  
-  return rasqal_query_results_is_syntax(context->results);
+  return rasqal_query_results_is_syntax(execution->results);
 }
 
 
 static int
 librdf_query_rasqal_results_get_boolean(librdf_query_results* query_results)
 {
-  librdf_query *query=query_results->query;
-  librdf_query_rasqal_context *context=(librdf_query_rasqal_context*)query->context;
+  librdf_query_rasqal_execution *execution=LIBRDF_QUERY_RASQAL_EXECUTION(query_results);
 
-  if(!context->results)
-    return -1;
-  
-  return rasqal_query_results_get_boolean(context->results);
+  return rasqal_query_results_get_boolean(execution->results);
 }
 
 
 typedef struct {
-  librdf_query *query;
-  
-  librdf_query_rasqal_context* qcontext; /* query context */
+  /* counted reference, so the stream can outlive the query results */
+  librdf_query_rasqal_execution* execution;
 
   librdf_statement* statement; /* current statement */
   int finished;
@@ -1049,10 +1120,10 @@ static int
 librdf_query_rasqal_query_results_update_statement(void* context)
 {
   librdf_query_rasqal_stream_context* scontext=(librdf_query_rasqal_stream_context*)context;
-  librdf_world* world=scontext->query->world;
+  librdf_world* world=scontext->execution->query->world;
   librdf_node* node;
   
-  raptor_statement *rstatement=rasqal_query_results_get_triple(scontext->qcontext->results);
+  raptor_statement *rstatement=rasqal_query_results_get_triple(scontext->execution->results);
   if(!rstatement)
     return 1;
   
@@ -1157,9 +1228,7 @@ librdf_query_rasqal_query_results_next_statement(void* context)
     scontext->statement=NULL;
   }
 
-  scontext->finished = !scontext->qcontext->results;
-  if(!scontext->finished)
-    scontext->finished=rasqal_query_results_next_triple(scontext->qcontext->results);
+  scontext->finished=rasqal_query_results_next_triple(scontext->execution->results);
   if(!scontext->finished)
     librdf_query_rasqal_query_results_update_statement(scontext);
   
@@ -1180,7 +1249,7 @@ librdf_query_rasqal_query_results_get_statement(void* context, int flags)
       return NULL;
       
     default:
-      librdf_log(scontext->query->world,
+      librdf_log(scontext->execution->query->world,
                  0, LIBRDF_LOG_ERROR, LIBRDF_FROM_QUERY, NULL,
                  "Unknown iterator method flag %d", flags);
       return NULL;
@@ -1198,7 +1267,9 @@ librdf_query_rasqal_query_results_finished(void* context)
     if(scontext->statement)
       librdf_free_statement(scontext->statement);
 
-    LIBRDF_FREE(librdf_query_rasqal_context, scontext);
+    librdf_query_rasqal_free_execution(scontext->execution);
+
+    LIBRDF_FREE(librdf_query_rasqal_stream_context, scontext);
   }
 }
 
@@ -1207,20 +1278,16 @@ static librdf_stream*
 librdf_query_rasqal_results_as_stream(librdf_query_results* query_results)
 {
   librdf_query *query=query_results->query;
-  librdf_query_rasqal_context *context=(librdf_query_rasqal_context*)query->context;
   librdf_query_rasqal_stream_context* scontext;
   librdf_stream *stream;
 
-  if(!context->results)
-    return NULL;
-  
   scontext = LIBRDF_CALLOC(librdf_query_rasqal_stream_context*, 1,
                            sizeof(*scontext));
   if(!scontext)
     return NULL;
 
-  scontext->query=query;
-  scontext->qcontext=context;
+  scontext->execution = LIBRDF_QUERY_RASQAL_EXECUTION(query_results);
+  scontext->execution->usage++;
 
   librdf_query_rasqal_query_results_update_statement(scontext);
 
@@ -1284,10 +1351,10 @@ librdf_query_rasqal_results_formatter_write(raptor_iostream *iostr,
                                             librdf_query_results* query_results,
                                             librdf_uri *base_uri)
 {
-  librdf_query *query=query_results->query;
-  librdf_query_rasqal_context *context=(librdf_query_rasqal_context*)query->context;
+  librdf_query_rasqal_execution *execution=LIBRDF_QUERY_RASQAL_EXECUTION(query_results);
+
   return rasqal_query_results_formatter_write(iostr, qrf->formatter,
-                                              context->results, 
+                                              execution->results,
                                               (raptor_uri*)base_uri);
 }
 
