@@ -346,25 +346,79 @@ rasqal_redland_new_triples_source(rasqal_query* rdf_query,
 }
 
 
+/*
+ * rasqal_redland_triple_present:
+ * @rts: triples source
+ * @user_data: triples source user data
+ * @t: triple with no variables in the subject, predicate and object
+ *
+ * INTERNAL - Test if a triple is in the model
+ *
+ * If the triple has an origin that is a term or a variable with a value,
+ * only the graph with that name is checked.  With no origin, or an origin
+ * variable with no value, the entire model is checked, in the same way as
+ * rasqal_redland_init_triples_match().
+ *
+ * Rasqal can use the return value as a boolean or a match count, so it
+ * must never be negative.
+ *
+ * Return value: 1 if the triple is present, 0 if not or on failure
+ */
 static int
-rasqal_redland_triple_present(rasqal_triples_source *rts, void *user_data, 
-                              rasqal_triple *t) 
+rasqal_redland_triple_present(rasqal_triples_source *rts, void *user_data,
+                              rasqal_triple *t)
 {
   rasqal_redland_triples_source_user_data* rtsc=(rasqal_redland_triples_source_user_data*)user_data;
   librdf_node* nodes[3];
+  librdf_node* origin = NULL;
   librdf_statement *s;
-  int rc;
-  
+  rasqal_literal* origin_literal = t->origin;
+  rasqal_variable* var;
+  int rc = 0;
+
+  if(origin_literal && (var = rasqal_literal_as_variable(origin_literal)))
+    origin_literal = var->value;
+
+  if(origin_literal) {
+    origin = rasqal_literal_to_redland_node(rtsc->world, origin_literal);
+    /* Do not check the entire model if the graph name is not usable */
+    if(!origin)
+      return 0;
+  }
+
   /* ASSUMPTION: all the parts of the triple are not variables */
-  /* FIXME: and no error checks */
   nodes[0]=rasqal_literal_to_redland_node(rtsc->world, t->subject);
   nodes[1]=rasqal_literal_to_redland_node(rtsc->world, t->predicate);
   nodes[2]=rasqal_literal_to_redland_node(rtsc->world, t->object);
 
+  /* the statement owns the nodes, including on failure */
   s=librdf_new_statement_from_nodes(rtsc->world, nodes[0], nodes[1], nodes[2]);
-  
-  rc=librdf_model_contains_statement(rtsc->model, s);
-  librdf_free_statement(s);
+  if(!s)
+    goto done;
+
+  /* A missing node would match any term, and a statement that is not
+   * legal, such as one with a literal subject, is never in the model.
+   */
+  if(!librdf_statement_is_complete(s))
+    goto done;
+
+  if(origin) {
+    librdf_stream* stream;
+
+    stream = librdf_model_find_statements_in_context(rtsc->model, s, origin);
+    if(stream) {
+      rc = !librdf_stream_end(stream);
+      librdf_free_stream(stream);
+    }
+  } else
+    rc = (librdf_model_contains_statement(rtsc->model, s) != 0);
+
+  done:
+  if(s)
+    librdf_free_statement(s);
+  if(origin)
+    librdf_free_node(origin);
+
   return rc;
 }
 
@@ -587,6 +641,8 @@ rasqal_redland_finish_triples_match(struct rasqal_triples_match_s* rtm,
     }
     if(rtmc->qstatement)
       librdf_free_statement(rtmc->qstatement);
+    if(rtmc->origin)
+      librdf_free_node(rtmc->origin);
     LIBRDF_FREE(rasqal_redland_triples_match_context, rtmc);
   }
 }
@@ -668,6 +724,11 @@ rasqal_redland_init_triples_match(rasqal_triples_match* rtm,
                                                    rtmc->nodes[1], 
                                                    rtmc->nodes[2]);
   if(!rtmc->qstatement)
+    return 1;
+
+  /* Do not match in the entire model if the graph name is not usable */
+  if(t->origin && !rtmc->origin &&
+     (!(var=rasqal_literal_as_variable(t->origin)) || var->value))
     return 1;
 
 #if defined(LIBRDF_DEBUG) && LIBRDF_DEBUG > 1

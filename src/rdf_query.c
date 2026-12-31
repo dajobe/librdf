@@ -678,6 +678,197 @@ ex:fido a ex:Dog ;\
 #define QUERY_LANGUAGE "sparql"
 #define VARIABLES_COUNT 1
 
+
+/* Named graph tests: g1 has both statements but g2 has only the type */
+#define GRAPH1_URI "http://example.org/g1"
+#define GRAPH2_URI "http://example.org/g2"
+#define GRAPH1_DATA "@prefix ex: <http://example.org/> .\
+ex:a a ex:T ;\
+     ex:p ex:b .\
+"
+#define GRAPH2_DATA "@prefix ex: <http://example.org/> .\
+ex:a a ex:T .\
+"
+#define GRAPH_QUERY_PREFIX "PREFIX ex: <http://example.org/> "
+
+typedef struct {
+  const char* query_string;
+  /* expected number of results */
+  int count;
+  /* expected URI of ?g in every result or NULL if not checked */
+  const char* graph_uri;
+} graph_query_test;
+
+static const graph_query_test graph_query_tests[] = {
+  /* These have a triple with no variables, that Rasqal looks up with the
+   * triple_present method of the triples source.  It is first when GRAPH
+   * has a variable, so that a graph without it has no partial match.
+   */
+  { "SELECT ?x WHERE { GRAPH ex:g1 { ?x a ex:T . ex:a ex:p ex:b } }",
+    1, NULL },
+  { "SELECT ?x WHERE { GRAPH ex:g2 { ?x a ex:T . ex:a ex:p ex:b } }",
+    0, NULL },
+  { "SELECT ?g ?x WHERE { GRAPH ?g { ex:a ex:p ex:b . ?x a ex:T } }",
+    1, GRAPH1_URI },
+  /* no GRAPH: matches statements in any graph */
+  { "SELECT ?x WHERE { ?x ex:p ex:b . ex:a a ex:T }",
+    1, NULL },
+  { "SELECT ?x WHERE { ?x ex:p ex:b . ex:a a ex:None }",
+    0, NULL },
+#if defined(RASQAL_VERSION) && RASQAL_VERSION >= 934
+  /* EXISTS and NOT EXISTS are not in the query syntax of Rasqal 0.9.33 */
+  { "SELECT ?g ?x WHERE { GRAPH ?g { ?x a ex:T FILTER NOT EXISTS { ?x ex:p ex:b } } }",
+    1, GRAPH2_URI },
+  { "SELECT ?g ?x WHERE { GRAPH ?g { ?x a ex:T FILTER EXISTS { ?x ex:p ex:b } } }",
+    1, GRAPH1_URI },
+  { "SELECT ?x WHERE { ?x ex:p ex:b FILTER EXISTS { ?x a ex:T } }",
+    1, NULL },
+  { "SELECT ?x WHERE { ?x ex:p ex:b FILTER NOT EXISTS { ?x a ex:T } }",
+    0, NULL },
+  { "SELECT ?x WHERE { ?x ex:p ex:b FILTER NOT EXISTS { ?x a ex:None } }",
+    1, NULL },
+#endif
+  { NULL, 0, NULL }
+};
+
+
+/* Add turtle content to a named graph.  Return non-0 on failure */
+static int
+add_graph(librdf_world* world, librdf_model* model, const char* graph_uri,
+          const char* content)
+{
+  librdf_uri* base_uri = NULL;
+  librdf_node* graph = NULL;
+  librdf_parser* parser = NULL;
+  librdf_stream* stream = NULL;
+  int rc = 1;
+
+  base_uri = librdf_new_uri(world, (const unsigned char*)DATA_BASE_URI);
+  graph = librdf_new_node_from_uri_string(world,
+                                          (const unsigned char*)graph_uri);
+  parser = librdf_new_parser(world, DATA_LANGUAGE, NULL, NULL);
+  if(base_uri && graph && parser)
+    stream = librdf_parser_parse_string_as_stream(parser,
+                                                  (const unsigned char*)content,
+                                                  base_uri);
+  if(stream) {
+    rc = librdf_model_context_add_statements(model, graph, stream);
+    librdf_free_stream(stream);
+  }
+
+  if(parser)
+    librdf_free_parser(parser);
+  if(graph)
+    librdf_free_node(graph);
+  if(base_uri)
+    librdf_free_uri(base_uri);
+
+  return rc;
+}
+
+
+/* Run one named graph query.  Return non-0 on failure */
+static int
+run_graph_query(librdf_world* world, librdf_model* model, const char* program,
+                const graph_query_test* test)
+{
+  char query_string[256];
+  librdf_query* query;
+  librdf_query_results* results;
+  int count = 0;
+  int rc = 0;
+
+  if(snprintf(query_string, sizeof(query_string), "%s%s", GRAPH_QUERY_PREFIX,
+              test->query_string) >= (int)sizeof(query_string))
+    return 1;
+
+  query = librdf_new_query(world, QUERY_LANGUAGE, NULL,
+                           (const unsigned char*)query_string, NULL);
+  if(!query) {
+    fprintf(stderr, "%s: Failed to create graph query '%s'\n", program,
+            query_string);
+    return 1;
+  }
+
+  results = librdf_model_query_execute(model, query);
+  if(!results) {
+    fprintf(stderr, "%s: Graph query '%s' failed\n", program, query_string);
+    librdf_free_query(query);
+    return 1;
+  }
+
+  while(!librdf_query_results_finished(results)) {
+    count++;
+
+    if(test->graph_uri) {
+      librdf_node* node;
+      librdf_uri* uri = NULL;
+
+      node = librdf_query_results_get_binding_value_by_name(results, "g");
+      if(node && librdf_node_is_resource(node))
+        uri = librdf_node_get_uri(node);
+      if(!uri || strcmp((const char*)librdf_uri_as_string(uri),
+                        test->graph_uri)) {
+        fprintf(stderr, "%s: Graph query '%s' returned graph %s, expected %s\n",
+                program, query_string,
+                uri ? (const char*)librdf_uri_as_string(uri) : "(none)",
+                test->graph_uri);
+        rc = 1;
+      }
+      if(node)
+        librdf_free_node(node);
+    }
+
+    librdf_query_results_next(results);
+  }
+
+  if(count != test->count) {
+    fprintf(stderr, "%s: Graph query '%s' returned %d results, expected %d\n",
+            program, query_string, count, test->count);
+    rc = 1;
+  }
+
+  librdf_free_query_results(results);
+  librdf_free_query(query);
+
+  return rc;
+}
+
+
+/* Return the number of named graph tests that failed */
+static int
+test_graph_queries(librdf_world* world, const char* program)
+{
+  librdf_storage* storage;
+  librdf_model* model = NULL;
+  int failures = 0;
+  int i;
+
+  fprintf(stdout, "%s: Querying named graphs\n", program);
+
+  storage = librdf_new_storage(world, "memory", NULL, "contexts='yes'");
+  if(storage)
+    model = librdf_new_model(world, storage, NULL);
+
+  if(!model ||
+     add_graph(world, model, GRAPH1_URI, GRAPH1_DATA) ||
+     add_graph(world, model, GRAPH2_URI, GRAPH2_DATA)) {
+    fprintf(stderr, "%s: Failed to create model with named graphs\n", program);
+    failures++;
+  } else {
+    for(i = 0; graph_query_tests[i].query_string; i++)
+      failures += run_graph_query(world, model, program, &graph_query_tests[i]);
+  }
+
+  if(model)
+    librdf_free_model(model);
+  if(storage)
+    librdf_free_storage(storage);
+
+  return failures;
+}
+
+
 int
 main(int argc, char *argv[]) 
 {
@@ -846,6 +1037,8 @@ main(int argc, char *argv[])
 
   librdf_free_model(model);
   librdf_free_storage(storage);
+
+  failures += test_graph_queries(world, program);
 
   librdf_free_world(world);
 
