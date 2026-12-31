@@ -80,10 +80,8 @@ typedef struct {
   /* when storing into a model - librdf_parser_raptor_parse_uri_into_model */
   librdf_model *model;
 
-  /* The set of statements pending is a sequence, with 'current'
-   * as the first entry and any remaining ones held in 'statements'.
-   * The latter are filled by the parser
-   * sequence is empty := current=NULL and librdf_list_size(statements)=0
+  /* The current statement is followed by a queue of pending statements.
+   * The parser appends to the tail and the stream reads from the head.
    */
   librdf_statement* current; /* current statement */
   librdf_list* statements;
@@ -387,7 +385,7 @@ librdf_parser_raptor_get_next_statement(librdf_parser_raptor_stream_context *con
 
     /* parsing found at least 1 statement, return */
     if(librdf_list_size(context->statements)) {
-      context->current=(librdf_statement*)librdf_list_pop(context->statements);
+      context->current=(librdf_statement*)librdf_list_shift(context->statements);
       status=1;
       break;
     }
@@ -732,7 +730,7 @@ librdf_parser_raptor_parse_as_stream_common(void *context, librdf_uri *uri,
 
 
   /* get first statement, else is empty */
-  scontext->current=(librdf_statement*)librdf_list_pop(scontext->statements);
+  scontext->current=(librdf_statement*)librdf_list_shift(scontext->statements);
 
   stream=librdf_new_stream(pcontext->parser->world,
                            (void*)scontext,
@@ -1132,7 +1130,7 @@ librdf_parser_raptor_serialise_next_statement(void* context)
 
   /* get another statement if there is one */
   while(!scontext->current) {
-    scontext->current=(librdf_statement*)librdf_list_pop(scontext->statements);
+    scontext->current=(librdf_statement*)librdf_list_shift(scontext->statements);
     if(scontext->current)
       break;
 
@@ -1198,7 +1196,7 @@ librdf_parser_raptor_serialise_finished(void* context)
       librdf_free_statement(scontext->current);
 
     if(scontext->statements) {
-      while((statement=(librdf_statement*)librdf_list_pop(scontext->statements)))
+      while((statement=(librdf_statement*)librdf_list_shift(scontext->statements)))
         librdf_free_statement(statement);
       librdf_free_list(scontext->statements);
     }

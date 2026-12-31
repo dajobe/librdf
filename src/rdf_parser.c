@@ -1115,6 +1115,92 @@ static const unsigned char *file_content_2[URI_STRING_COUNT] = {
   (const unsigned char*)TURTLE_CONTENT_2
 };
 
+#define ORDERED_NTRIPLES_COUNT 64
+#define ORDERED_NTRIPLES_LINE \
+  "<http://example.org/subject> <http://example.org/predicate> \"%02d\" .\n"
+
+static int
+check_ntriples_stream_order(librdf_stream *stream, const char *source)
+{
+  int i;
+
+  if(!stream) {
+    fprintf(stderr, "Failed to create N-Triples stream from %s\n", source);
+    return 1;
+  }
+
+  for(i = 0; i < ORDERED_NTRIPLES_COUNT; i++) {
+    librdf_statement *statement = librdf_stream_get_object(stream);
+    librdf_node *object = statement ? librdf_statement_get_object(statement) : NULL;
+    const unsigned char *value = object && librdf_node_is_literal(object) ?
+      librdf_node_get_literal_value(object) : NULL;
+    char expected[sizeof("00")];
+
+    snprintf(expected, sizeof(expected), "%02d", i);
+    if(!value || strcmp((const char*)value, expected)) {
+      fprintf(stderr, "N-Triples stream from %s: expected literal %s, got %s\n",
+              source, expected, value ? (const char*)value : "no literal");
+      return 1;
+    }
+
+    librdf_stream_next(stream);
+  }
+
+  if(!librdf_stream_end(stream)) {
+    fprintf(stderr, "Extra statements in N-Triples stream from %s\n", source);
+    return 1;
+  }
+
+  return 0;
+}
+
+static int
+test_ntriples_stream_order(librdf_parser *parser, librdf_uri *base_uri)
+{
+  unsigned char content[ORDERED_NTRIPLES_COUNT * sizeof(ORDERED_NTRIPLES_LINE)];
+  size_t length = 0;
+  librdf_stream *stream;
+  FILE *file;
+  int i;
+  int failed;
+
+  /* Make the input span several file parser read chunks. */
+  for(i = 0; i < ORDERED_NTRIPLES_COUNT; i++) {
+    int line_length = snprintf((char*)content + length, sizeof(content) - length,
+                               ORDERED_NTRIPLES_LINE, i);
+    if(line_length < 0 || (size_t)line_length >= sizeof(content) - length) {
+      fprintf(stderr, "Failed to generate ordered N-Triples content\n");
+      return 1;
+    }
+    length += (size_t)line_length;
+  }
+
+  stream = librdf_parser_parse_counted_string_as_stream(parser, content, length,
+                                                         base_uri);
+  failed = check_ntriples_stream_order(stream, "counted string");
+  if(stream)
+    librdf_free_stream(stream);
+
+  file = tmpfile();
+  if(!file) {
+    perror("Failed to open temporary N-Triples test file");
+    return 1;
+  }
+  if(fwrite(content, 1, length, file) != length || fseek(file, 0, SEEK_SET)) {
+    perror("Failed to prepare temporary N-Triples test file");
+    fclose(file);
+    return 1;
+  }
+
+  stream = librdf_parser_parse_file_handle_as_stream(parser, file, 0, base_uri);
+  failed |= check_ntriples_stream_order(stream, "file handle");
+  if(stream)
+    librdf_free_stream(stream);
+  fclose(file);
+
+  return failed;
+}
+
 int
 main(int argc, char *argv[])
 {
@@ -1168,6 +1254,8 @@ main(int argc, char *argv[])
       goto tidy_test;
     }
 
+    if(!strcmp(type, "ntriples"))
+      failures += test_ntriples_stream_order(parser, uris[testi]);
 
     accept_h = librdf_parser_get_accept_header(parser);
     if(accept_h) {
