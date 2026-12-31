@@ -1141,8 +1141,191 @@ test_overlapping_queries(librdf_world* world, const char* program)
 }
 
 
+/* A query factory with no results, to check how formatters are freed for
+ * factories other than Rasqal, such as "vsparql", without needing a server.
+ */
+#define FORMATTER_TEST_LANGUAGE "formatter-test"
+
+static int formatter_test_queries_freed = 0;
+static int formatter_test_results_freed = 0;
+static int formatter_test_formatters_freed = 0;
+
+static int
+formatter_test_init(librdf_query* query, const char* name, librdf_uri* uri,
+                    const unsigned char* query_string, librdf_uri* base_uri)
+{
+  return 0;
+}
+
+static void
+formatter_test_terminate(librdf_query* query)
+{
+  formatter_test_queries_freed++;
+}
+
+static librdf_query_results*
+formatter_test_execute(librdf_query* query, librdf_model* model)
+{
+  librdf_query_results* results;
+
+  results = LIBRDF_CALLOC(librdf_query_results*, 1, sizeof(*results));
+  if(results)
+    results->query = query;
+  return results;
+}
+
+static void
+formatter_test_free_results(librdf_query_results* results)
+{
+  formatter_test_results_freed++;
+}
+
+static librdf_query_results_formatter*
+formatter_test_new_formatter(librdf_query_results* results, const char* name,
+                             const char* mime_type, librdf_uri* format_uri)
+{
+  return LIBRDF_CALLOC(librdf_query_results_formatter*, 1,
+                       sizeof(librdf_query_results_formatter));
+}
+
+static void
+formatter_test_free_formatter(librdf_query_results_formatter* formatter)
+{
+  formatter_test_formatters_freed++;
+  LIBRDF_FREE(librdf_query_results_formatter, formatter);
+}
+
+static void
+formatter_test_register_factory(librdf_query_factory* factory)
+{
+  factory->context_length = 1;
+  factory->init = formatter_test_init;
+  factory->terminate = formatter_test_terminate;
+  factory->execute = formatter_test_execute;
+  factory->free_results = formatter_test_free_results;
+  factory->new_results_formatter = formatter_test_new_formatter;
+  factory->free_results_formatter = formatter_test_free_formatter;
+}
+
+
+/* Format results with a formatter.  Return non-0 on failure */
+static int
+write_results(librdf_world* world, librdf_query_results_formatter* formatter,
+              librdf_query_results* results)
+{
+  raptor_iostream* iostr;
+  void* string = NULL;
+  size_t length = 0;
+  int rc;
+
+  iostr = raptor_new_iostream_to_string(librdf_world_get_raptor(world),
+                                        &string, &length, NULL);
+  if(!iostr)
+    return 1;
+
+  rc = librdf_query_results_formatter_write(iostr, formatter, results, NULL);
+  raptor_free_iostream(iostr);
+  if(!string || !length)
+    rc = 1;
+  if(string)
+    raptor_free_memory(string);
+
+  return rc;
+}
+
+
+/* Free formatters in either order relative to their results.  An
+ * invalid read may only be seen with a memory checker.
+ * Return the number of tests that failed
+ */
+static int
+test_formatter_lifetime(librdf_world* world, const char* program)
+{
+  static const struct {
+    const char* name;
+    int write;
+    int formatter_first;
+  } cases[] = {
+    { "xml", 1, 1 },
+    { "xml", 0, 0 },
+    { "xml", 1, 0 },
+    /* The RDF/XML writer also has per-formatter state in Rasqal. */
+    { "rdfxml", 0, 0 },
+    { "rdfxml", 1, 0 },
+    { NULL, 0, 0 }
+  };
+  librdf_model* model;
+  librdf_query* query;
+  librdf_query_results* results;
+  librdf_query_results_formatter* formatter;
+  int failures = 0;
+  int i;
+
+  fprintf(stdout, "%s: Freeing formatters before and after their results\n",
+          program);
+
+  model = new_overlap_model(world, OVERLAP_A_DATA);
+  if(!model) {
+    fprintf(stderr, "%s: Failed to create formatter test model\n", program);
+    return 1;
+  }
+
+  for(i = 0; cases[i].name; i++) {
+    const char* name = cases[i].name;
+
+    query = librdf_new_query(world, QUERY_LANGUAGE, NULL,
+                             (const unsigned char*)OVERLAP_SELECT, NULL);
+    results = query ? librdf_model_query_execute(model, query) : NULL;
+    formatter = results ?
+      librdf_new_query_results_formatter2(results, name, NULL, NULL) : NULL;
+    if(!formatter) {
+      fprintf(stderr, "%s: Failed to create %s formatter\n", program, name);
+      failures++;
+    } else if(cases[i].write && write_results(world, formatter, results)) {
+      fprintf(stderr, "%s: Failed to write results as %s\n", program, name);
+      failures++;
+    }
+
+    if(cases[i].formatter_first)
+      librdf_free_query_results_formatter(formatter);
+    librdf_free_query_results(results);
+    librdf_free_query(query);
+    if(!cases[i].formatter_first)
+      librdf_free_query_results_formatter(formatter);
+  }
+
+  librdf_query_register_factory(world, FORMATTER_TEST_LANGUAGE, NULL,
+                                formatter_test_register_factory);
+  query = librdf_new_query(world, FORMATTER_TEST_LANGUAGE, NULL,
+                           (const unsigned char*)"", NULL);
+  results = query ? librdf_model_query_execute(model, query) : NULL;
+  formatter = results ?
+    librdf_new_query_results_formatter2(results, NULL, NULL, NULL) : NULL;
+  if(!formatter) {
+    fprintf(stderr, "%s: Failed to create test factory formatter\n", program);
+    failures++;
+  }
+
+  librdf_free_query_results(results);
+  librdf_free_query(query);
+  if(formatter_test_results_freed != 1 || formatter_test_queries_freed != 1) {
+    fprintf(stderr, "%s: formatter kept its results or query\n", program);
+    failures++;
+  }
+  librdf_free_query_results_formatter(formatter);
+  if(formatter_test_formatters_freed != 1) {
+    fprintf(stderr, "%s: formatter was not freed by its factory\n", program);
+    failures++;
+  }
+
+  librdf_free_model(model);
+
+  return failures;
+}
+
+
 int
-main(int argc, char *argv[]) 
+main(int argc, char *argv[])
 {
   librdf_query* query;
   librdf_query* query_copy;
@@ -1312,6 +1495,7 @@ main(int argc, char *argv[])
 
   failures += test_graph_queries(world, program);
   failures += test_overlapping_queries(world, program);
+  failures += test_formatter_lifetime(world, program);
 
   librdf_free_world(world);
 

@@ -73,8 +73,12 @@ typedef struct rasqal_query_results_formatter_s rasqal_query_results_formatter;
 
 struct librdf_query_results_formatter_s
 {
-  /* query result that this is formatting */
-  librdf_query_results* query_results;
+  /* Factory that made this, used to free it.  Set by
+   * librdf_new_query_results_formatter2(), not by the factory method.
+   * It lives as long as the world, so the formatter can be freed after the
+   * query results and query, without holding a reference to either.
+   */
+  librdf_query_factory* factory;
 
   rasqal_query_results_formatter *formatter;
 };

@@ -1239,7 +1239,6 @@ librdf_query_virtuoso_new_results_formatter(librdf_query_results* query_results,
     return NULL;
   }
 
-  qrf->query_results = query_results;
   qrf->formatter = formatter;
   return qrf;
 }

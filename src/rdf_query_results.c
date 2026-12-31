@@ -852,10 +852,18 @@ librdf_new_query_results_formatter2(librdf_query_results* query_results,
                                     const char *name, const char *mime_type,
                                     librdf_uri* uri)
 {
-  if(query_results->query->factory->new_results_formatter)
-    return query_results->query->factory->new_results_formatter(query_results, name, mime_type, uri);
-  else
+  librdf_query_factory* factory = query_results->query->factory;
+  librdf_query_results_formatter* formatter;
+
+  if(!factory->new_results_formatter)
     return NULL;
+
+  formatter = factory->new_results_formatter(query_results, name, mime_type,
+                                             uri);
+  if(formatter)
+    formatter->factory = factory;
+
+  return formatter;
 }
 
 
@@ -884,10 +892,7 @@ librdf_query_results_formatter*
 librdf_new_query_results_formatter(librdf_query_results* query_results,
                                    const char *name, librdf_uri* uri)
 {
-  if(query_results->query->factory->new_results_formatter)
-    return query_results->query->factory->new_results_formatter(query_results, name, NULL, uri);
-  else
-    return NULL;
+  return librdf_new_query_results_formatter2(query_results, name, NULL, uri);
 }
 #endif
 
@@ -917,10 +922,8 @@ librdf_query_results_formatter*
 librdf_new_query_results_formatter_by_mime_type(librdf_query_results* query_results,
                                                 const char *mime_type)
 {
-  if(query_results->query->factory->new_results_formatter)
-    return query_results->query->factory->new_results_formatter(query_results, NULL, mime_type, NULL);
-  else
-    return NULL;
+  return librdf_new_query_results_formatter2(query_results, NULL, mime_type,
+                                             NULL);
 }
 #endif
 
@@ -930,6 +933,11 @@ librdf_new_query_results_formatter_by_mime_type(librdf_query_results* query_resu
  * @formatter: #librdf_query_results_formatter object
  * 
  * Destructor - destroy a #librdf_query_results_formatter object.
+ *
+ * The formatter can be freed before or after the query results it was
+ * created with and their query, but must be freed before the world.
+ *
+ * Before Redland 1.0.18, it had to be freed before the query results.
  **/
 void
 librdf_free_query_results_formatter(librdf_query_results_formatter* formatter) 
@@ -937,8 +945,8 @@ librdf_free_query_results_formatter(librdf_query_results_formatter* formatter)
   if(!formatter)
     return;
   
-  if(formatter->query_results->query->factory->free_results_formatter)
-    formatter->query_results->query->factory->free_results_formatter(formatter);
+  if(formatter->factory->free_results_formatter)
+    formatter->factory->free_results_formatter(formatter);
 }
 
 
