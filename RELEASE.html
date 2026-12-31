@@ -166,8 +166,18 @@ pre
   <code>librdf_model_add_typed_literal_statement()</code> now takes
   ownership of the subject and predicate even when the call fails.
   Some errors previously leaked both nodes.</li>
+  <li><a href="https://github.com/dajobe/librdf/issues/58">#58</a>:
+  <code>librdf_new_query()</code> now returns NULL for a NULL query
+  string.  Constructors now reject a NULL world, and the affected digest,
+  parser, iterator, stream, node, model and query functions check for a
+  NULL first argument even when assertions are disabled.</li>
   <li><a href="https://github.com/dajobe/librdf/issues/59">#59</a>:
   librdf_new_query_from_query() always aborts the process</li>
+  <li><a href="https://github.com/dajobe/librdf/issues/60">#60</a>:
+  Executing a Rasqal query again used to invalidate earlier results.
+  Each execution now has independent results, even on different models.
+  Changes to the limit or offset apply to subsequent executions.
+  A graph result stream can outlive the results and query objects.</li>
   <li><a href="https://github.com/dajobe/librdf/issues/61">#61</a>:
   librdf_world_open() sets up the world again after 2^32 calls</li>
   <li><a href="https://github.com/dajobe/librdf/issues/63">#63</a>:
@@ -191,6 +201,10 @@ pre
   <li><a href="https://github.com/dajobe/librdf/issues/70">#70</a>:
   Redland now returns 1 to Rasqal for a successful exact triple lookup.
   Returning -1 could cause Rasqal to repeat the lookup.</li>
+  <li><a href="https://github.com/dajobe/librdf/issues/71">#71</a>:
+  <code>librdf_model_add_string_literal_statement()</code> could free
+  the literal twice when a store refused a statement.  It now takes
+  ownership of the subject and predicate on failure as well as success.</li>
 </ul>
 
 <h2>Merged pull requests</h2>
@@ -376,14 +390,12 @@ The documentation no longer lists RDQL as supported.
   in test 24 during the first datatype lookup, before rollback.  The abort
   occurred inside unixODBC during <code>SQLExecDirect()</code>.  All 28
   tests passed with the non-Unicode driver (<code>virtodbc_r.so</code>).</li>
-  <li><a href="https://github.com/dajobe/librdf/issues/60">#60</a>:
-  Executing a Rasqal query again replaces its previous results.  Freeing
-  the old results can then end the new ones.  Free each result set before
-  executing the same query again.</li>
-  <li><a href="https://github.com/dajobe/librdf/issues/58">#58</a>:
-  Passing NULL for a required argument can crash the library.  In
-  particular, check that the query string is non-NULL before calling
-  <code>librdf_new_query()</code>.</li>
+  <li><a href="https://github.com/dajobe/librdf/issues/55">#55</a>:
+  <code>librdf_new_model_from_model()</code> can return NULL or a model
+  with no statements and can leak a storage reference.  To share the
+  original statements, create another model on the same storage.  To
+  make an independent copy, copy the statements and their contexts
+  into a separate store.</li>
   <li><a href="https://github.com/dajobe/librdf/issues/40">#40</a>:
   The MySQL store uses the client library's default character set.
   If that changes after a client upgrade, existing text can appear
