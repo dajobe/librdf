@@ -243,9 +243,10 @@ twice.  Streams and iterators with a filter now end if the connection to the
 server is lost.  They could loop forever.  A literal could also be returned
 without its datatype or language then.  More errors from the ODBC driver are
 now logged.  After losing the server, the store now connects again at its
-next use.  It also no longer ends the program then, with the
-<code>SIGPIPE</code> signal that Virtuoso's driver raises on Unix.  On macOS,
-a program with several threads still has to ignore that signal.
+next use.  On Unix, the store handles <code>SIGPIPE</code> when Virtuoso's
+driver writes to a lost connection.  On macOS, programs with several threads
+still need to ignore <code>SIGPIPE</code> because another thread can receive
+it.  This includes programs that use libraries that start background threads.
 </p>
 
 <h2>Utility changes</h2>
@@ -316,6 +317,11 @@ The documentation no longer lists RDQL as supported.
   <li><a href="https://github.com/dajobe/librdf/issues/48">#48</a>:
   Searching a virtuoso store fails with the ODBC driver from Virtuoso 7.2.8
   or newer.  The driver from 7.2.7 works.</li>
+  <li>On Linux arm64 with Virtuoso 7.2.5 and the Unicode ODBC driver
+  (<code>virtodbcu_r.so</code>), <code>redland-virtuoso-test</code> aborted
+  in test 24, which rolls back the first use of a datatype and then stores
+  it again.  The cause is unknown.  All 28 tests passed with the non-Unicode
+  driver (<code>virtodbc_r.so</code>).</li>
   <li><a href="https://github.com/dajobe/librdf/issues/37">#37</a>:
   Listing the contexts of a mysql or postgresql store returns nothing if any
   triple has no context.</li>
