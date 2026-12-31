@@ -14,5 +14,5 @@ Description: Redland RDF API and triple store library
 Requires.private: raptor2 >= @RAPTOR_MIN_VERSION@, rasqal >= @RASQAL_MIN_VERSION@, rasqal <= @RASQAL_MAX_VERSION@
 Version: @VERSION@
 Libs: -L${libdir} -lrdf
-Libs.private: @LIBRDF_LDFLAGS@ @LIBRDF_PKGCONFIG_PRIVATE_LIBS@
+Libs.private: @LIBRDF_PKGCONFIG_PRIVATE_LIBS@
 Cflags: -I${includedir}

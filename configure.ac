@@ -377,7 +377,8 @@ if test "x$bdb_prefix" != "xno" ; then
   AC_MSG_RESULT($bdb_include_dir)
 
   if test "$bdb_prefix" != no; then
-    nLDFLAGS=$LDFLAGS
+    # Only add the BDB search path to the private link dependencies.
+    nLDFLAGS=
     nCPPFLAGS=
 
     if test "$bdb_lib_dir" != /usr/lib; then
