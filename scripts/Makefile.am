@@ -25,5 +25,6 @@ EXTRA_DIST= \
 autogen-args.sh \
 fix-groff-xhtml.py \
 fix-gtkdoc-header.py \
+fix-readme-html.py \
 markdown-to-html.py \
 process-changes.py

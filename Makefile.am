@@ -50,7 +50,7 @@ EXTRA_DIST=\
 ChangeLog.1 ChangeLog.2 ChangeLog.3 ChangeLog.4 \
 ChangeLog.5 ChangeLog.6 ChangeLog.7 ChangeLog.8 ChangeLog.9 ChangeLog.10 \
 ChangeLog.11 ChangeLog.12 \
-README                LICENSE.txt  TODO \
+README README.md      LICENSE.txt  TODO \
 README.html NEWS.html LICENSE.html TODO.html \
 RELEASE.html INSTALL.html FAQS.html \
 LICENSE-2.0.txt NOTICE \
@@ -76,6 +76,16 @@ SUFFIXES = .html .txt
 
 README: README.html
 	$(HTML_TO_TEXT)
+
+# Edit README.html and commit the generated README.md for GitHub.
+README_BASE_URL = https://librdf.org/
+$(srcdir)/README.md: $(srcdir)/README.html $(top_srcdir)/scripts/fix-readme-html.py \
+                     $(srcdir)/Makefile.am
+	@set -e; trap 'rm -f "$@.html" "$@.tmp"' 0; \
+	$(PYTHON3) "$(top_srcdir)/scripts/fix-readme-html.py" \
+	  --base-url "$(README_BASE_URL)" "$<" > "$@.html"; \
+	$(PANDOC) --from=html --to=gfm --wrap=auto --columns=80 "$@.html" --output="$@.tmp"; \
+	mv "$@.tmp" "$@"
 
 NEWS: NEWS.html
 	$(HTML_TO_TEXT)
