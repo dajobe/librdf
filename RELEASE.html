@@ -396,6 +396,15 @@ The documentation no longer lists RDQL as supported.
 <h2>Known problems</h2>
 
 <ul>
+  <li><a href="https://github.com/dajobe/librdf/issues/20">#20</a>:
+  Interrupting a writer before it closes a Berkeley DB hashes store can
+  corrupt the index files.  Arrange for the application to stop writing
+  and close the model normally.  <code>librdf_model_sync()</code> flushes
+  pending changes but does not provide crash recovery.</li>
+  <li><a href="https://github.com/dajobe/librdf/issues/25">#25</a>:
+  The memory and hashes stores can return duplicate statements when
+  the same triple is added twice to the same named graph.  Avoid
+  repeated additions within a graph.</li>
   <li>With Rasqal 0.9.33, executing another query in the same world
   can change the value of <code>NOW()</code> between rows of an earlier
   query.  Finish reading results that use <code>NOW()</code> before
@@ -416,7 +425,7 @@ The documentation no longer lists RDQL as supported.
   tests passed with the non-Unicode driver (<code>virtodbc_r.so</code>).</li>
   <li><a href="https://github.com/dajobe/librdf/issues/55">#55</a>:
   <code>librdf_new_model_from_model()</code> can return NULL or a model
-  with no statements and can leak a storage reference.  To share the
+  with no statements.  The storage reference leak is fixed.  To share the
   original statements, create another model on the same storage.  To
   make an independent copy, copy the statements and their contexts
   into a separate store.</li>
