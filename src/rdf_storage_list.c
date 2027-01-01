@@ -248,10 +248,6 @@ librdf_storage_list_size(librdf_storage* storage)
 static int
 librdf_storage_list_add_statement(librdf_storage* storage, librdf_statement* statement)
 {
-  /* Do not add duplicate statements */
-  if(librdf_storage_list_contains_statement(storage, statement))
-    return 0;
-
   return librdf_storage_list_context_add_statement(storage, NULL, statement);
 }
 
@@ -260,41 +256,13 @@ static int
 librdf_storage_list_add_statements(librdf_storage* storage,
                                    librdf_stream* statement_stream)
 {
-  librdf_storage_list_instance* context=(librdf_storage_list_instance*)storage->instance;
-  int status=0;
-
   for(; !librdf_stream_end(statement_stream);
       librdf_stream_next(statement_stream)) {
     librdf_statement* statement=librdf_stream_get_object(statement_stream);
-    librdf_storage_list_node* sln;
-
-    if(!statement) {
-      status=1;
-      break;
-    }
-
-    /* Do not add duplicate statements */
-    if(librdf_storage_list_contains_statement(storage, statement))
-      continue;
-
-    sln = LIBRDF_MALLOC(librdf_storage_list_node*, sizeof(*sln));
-    if(!sln) {
-      status=1;
-      break;
-    }
-    
-    /* copy shared statement */
-    sln->statement=librdf_new_statement_from_statement(statement);
-    if(!sln->statement) {
-      LIBRDF_FREE(librdf_storage_list_node, sln);
-      status=1;
-      break;
-    }
-    sln->context=NULL;
-    librdf_list_add(context->list, sln);
+    if(!statement || librdf_storage_list_add_statement(storage, statement))
+      return 1;
   }
-  
-  return status;
+  return 0;
 }
 
 
@@ -512,6 +480,15 @@ librdf_storage_list_context_add_statement(librdf_storage* storage,
     return 1;
   }
   
+  /* List equality includes the graph, unlike the public contains test. */
+  {
+    librdf_storage_list_node search;
+    search.statement = statement;
+    search.context = context_node;
+    if(librdf_list_contains(context->list, &search))
+      return 0;
+  }
+
   /* Store statement + node in the storage_list */
   sln = LIBRDF_MALLOC(librdf_storage_list_node*, sizeof(*sln));
   if(!sln)

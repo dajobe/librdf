@@ -514,9 +514,9 @@ librdf_model_size(librdf_model* model)
  * Only statements that are legal RDF can be added: URI or blank subject,
  * URI predicate and URI or blank or literal object (i.e. anything).
  *
- * If the statement already exists in the model, it is not added.
- * Duplicate statements can be added when used with Redland Contexts
- * such as with #librdf_model_context_add_statement
+ * The memory and hashes stores check for duplicates in the default
+ * graph. The same statement may also occur in a named graph added
+ * with librdf_model_context_add_statement().
  *
  * Return value: non 0 on failure
  **/
@@ -543,9 +543,8 @@ librdf_model_add_statement(librdf_model* model, librdf_statement* statement)
  * If any of the statements are illegal RDF statements they will
  * be skipped and not added.  See #librdf_model_add_statement for the detail.
  *
- * If any of the statements already exists in the store, they are not
- * added unless Redland contexts are being used.  See also
- * #librdf_model_context_add_statements
+ * Duplicate handling follows librdf_model_add_statement(). See also
+ * librdf_model_context_add_statements().
  *
  * Return value: non 0 on failure
  **/
@@ -1265,6 +1264,9 @@ librdf_model_write(librdf_model *model, raptor_iostream* iostr)
  * @statement: #librdf_statement statement object
  *
  * Add a statement to a model with a context.
+ *
+ * Since 1.0.18 the memory and hashes stores ignore repeated additions
+ * of the same statement to the same context.
  * 
  * It must be a complete statement - all
  * of subject, predicate, object parts must be present.
@@ -1988,6 +1990,8 @@ int main(int argc, char *argv[]);
 "</rdf:RDF>"
 
 int test_model_cloning(char const *program, librdf_world *);
+static int test_graph_duplicates(librdf_world *world, const char *type,
+                                 const char *name, const char *options);
 #ifdef HAVE_BDB_HASH
 int test_storage_clone_name(librdf_world *world, const char *program);
 #endif
@@ -2204,6 +2208,16 @@ main(int argc, char *argv[])
     goto tidy;
   }
 #endif
+
+  status = test_graph_duplicates(world, "memory", NULL, "contexts='yes'");
+  status |= test_graph_duplicates(world, "hashes", "test-duplicates",
+                                  "hash-type='memory',contexts='yes'");
+#ifdef HAVE_BDB_HASH
+  status |= test_graph_duplicates(world, "hashes", "test-duplicates",
+                                  "hash-type='bdb',dir='.',new='yes',contexts='yes'");
+#endif
+  if(status)
+    goto tidy;
 
   /* Test graph names when parsing into a model */
   if(test_model_graph_names(world, program, "memory", NULL,
@@ -3126,6 +3140,82 @@ test_storage_clone_name(librdf_world *world, const char *program)
   return status;
 }
 #endif
+
+
+/* Each graph must retain one copy, including the default graph added last. */
+static int
+test_graph_duplicates(librdf_world *world, const char *type,
+                      const char *name, const char *options)
+{
+  librdf_storage *storage = librdf_new_storage(world, type, name, options);
+  librdf_model *model = storage ? librdf_new_model(world, storage, NULL) : NULL;
+  librdf_storage *source = librdf_new_storage(world, "memory", NULL, NULL);
+  librdf_model *input = source ? librdf_new_model(world, source, NULL) : NULL;
+  librdf_node *a = librdf_new_node_from_uri_string(world,
+                                      (const unsigned char*)"http://example.org/a");
+  librdf_node *b = librdf_new_node_from_blank_identifier(world,
+                                      (const unsigned char*)"b");
+  librdf_node *graphs[] = { b, b, NULL, NULL, a };
+  librdf_stream *stream = NULL;
+  librdf_statement *statement;
+  int i;
+  int status = 1;
+
+  if(!model || !input || !a || !b || add_numbered_statement(world, input, 1))
+    goto tidy;
+  stream = librdf_model_as_stream(input);
+  statement = stream ? librdf_stream_get_object(stream) : NULL;
+  if(!statement)
+    goto tidy;
+  for(i = 0; i < 3; i++)
+    if(librdf_model_context_add_statement(model, a, statement))
+      goto tidy;
+  if(!librdf_model_contains_statement(model, statement) ||
+     count_context_statements(model, a) != 1 || count_statements(model) != 1)
+    goto tidy;
+  librdf_free_stream(stream);
+  stream = NULL;
+
+  /* Stream two distinct triples into each graph, including the one
+   * that already holds the first triple. */
+  if(add_numbered_statement(world, input, 2))
+    goto tidy;
+  for(i = 0; i < (int)(sizeof(graphs) / sizeof(graphs[0])); i++) {
+    stream = librdf_model_as_stream(input);
+    if(!stream || librdf_model_context_add_statements(model, graphs[i],
+                                                       stream))
+      goto tidy;
+    librdf_free_stream(stream);
+    stream = NULL;
+  }
+  if(count_context_statements(model, a) != 2 ||
+     count_context_statements(model, b) != 2 || count_statements(model) != 6)
+    goto tidy;
+  status = 0;
+
+  tidy:
+  if(status)
+    fprintf(stderr, "Graph duplicate test failed for %s (%s)\n", type, options);
+  if(stream)
+    librdf_free_stream(stream);
+  if(a)
+    librdf_free_node(a);
+  if(b)
+    librdf_free_node(b);
+  if(input)
+    librdf_free_model(input);
+  if(source)
+    librdf_free_storage(source);
+  if(model)
+    librdf_free_model(model);
+  if(storage)
+    librdf_free_storage(storage);
+#ifdef HAVE_BDB_HASH
+  if(name && strstr(options, "bdb"))
+    remove_bdb_store(name);
+#endif
+  return status;
+}
 
 
 int

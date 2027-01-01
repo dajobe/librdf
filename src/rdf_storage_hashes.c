@@ -149,6 +149,7 @@ static int librdf_storage_hashes_add_statement(librdf_storage* storage, librdf_s
 static int librdf_storage_hashes_add_statements(librdf_storage* storage, librdf_stream* statement_stream);
 static int librdf_storage_hashes_remove_statement(librdf_storage* storage, librdf_statement* statement);
 static int librdf_storage_hashes_contains_statement(librdf_storage* storage, librdf_statement* statement);
+static int librdf_storage_hashes_context_contains_statement(librdf_storage* storage, librdf_node* context_node, librdf_statement* statement);
 static librdf_stream* librdf_storage_hashes_serialise(librdf_storage* storage);
 static librdf_stream* librdf_storage_hashes_find_statements(librdf_storage* storage, librdf_statement* statement);
 static librdf_iterator* librdf_storage_hashes_find_sources(librdf_storage* storage, librdf_node* arc, librdf_node *target);
@@ -790,7 +791,11 @@ librdf_storage_hashes_add_remove_statement(librdf_storage* storage,
 static int
 librdf_storage_hashes_add_statement(librdf_storage* storage, librdf_statement* statement)
 {
-  /* Do not add duplicate statements */
+  librdf_storage_hashes_instance* context=(librdf_storage_hashes_instance*)storage->instance;
+
+  if(context->index_contexts)
+    return librdf_storage_hashes_context_add_statement(storage, NULL, statement);
+
   if(librdf_storage_hashes_contains_statement(storage, statement))
     return 0;
 
@@ -833,21 +838,14 @@ static int
 librdf_storage_hashes_contains_statement(librdf_storage* storage, librdf_statement* statement)
 {
   librdf_storage_hashes_instance* context=(librdf_storage_hashes_instance*)storage->instance;
-  librdf_hash_datum hd_key, hd_value; /* on stack */
-  unsigned char *key_buffer, *value_buffer;
-  size_t key_len, value_len;
-  int hash_index=context->all_statements_hash_index;
-  librdf_statement_part fields;
-  int status;
-  librdf_world* world = storage->world;
-  
   if(context->index_contexts) {
     /* When we have contexts, we have to use find_statements for contains
      * since a statement is encoded in KEY/VALUE and the VALUE may
      * contain some context node.
      */
     librdf_stream *stream=librdf_storage_hashes_find_statements(storage, statement);
-    
+    int status;
+
     if(!stream)
       return 0;
     /* librdf_stream_end returns 0 if have more, non-0 at end */
@@ -857,43 +855,65 @@ librdf_storage_hashes_contains_statement(librdf_storage* storage, librdf_stateme
     return status;
   }
 
+  return librdf_storage_hashes_context_contains_statement(storage, NULL,
+                                                           statement);
+}
+
+
+/* Look up the exact graph encoded in the index value, including NULL for
+ * the default graph.  Return 1 if present, 0 if absent and -1 on error.
+ */
+static int
+librdf_storage_hashes_context_contains_statement(librdf_storage* storage,
+                                                librdf_node* context_node,
+                                                librdf_statement* statement)
+{
+  librdf_storage_hashes_instance* context=(librdf_storage_hashes_instance*)storage->instance;
+  librdf_hash_datum hd_key, hd_value; /* on stack */
+  unsigned char *key_buffer, *value_buffer;
+  size_t key_len, value_len;
+  int hash_index=context->all_statements_hash_index;
+  librdf_statement_part fields;
+  int status;
+  librdf_world* world = storage->world;
+
   /* ENCODE KEY */
   fields=(librdf_statement_part)context->hash_descriptions[hash_index]->key_fields;
   key_len = librdf_statement_encode_parts2(world, statement, NULL,
                                            NULL, 0, fields);
   if(!key_len)
-    return 1;
+    return -1;
   key_buffer = LIBRDF_MALLOC(unsigned char*, key_len);
   if(!key_buffer)
-    return 1;
+    return -1;
        
   if(!librdf_statement_encode_parts2(world, statement, NULL,
                                      key_buffer, key_len, fields)) {
     LIBRDF_FREE(data, key_buffer);
-    return 1;
+    return -1;
   }
 
   /* ENCODE VALUE */
   fields=(librdf_statement_part)context->hash_descriptions[hash_index]->value_fields;
-  value_len = librdf_statement_encode_parts2(world, statement, NULL,
+  value_len = librdf_statement_encode_parts2(world, statement, context_node,
                                              NULL, 0, fields);
   if(!value_len) {
     LIBRDF_FREE(data, key_buffer);
-    return 1;
+    return -1;
   }
     
   value_buffer = LIBRDF_MALLOC(unsigned char*, value_len);
   if(!value_buffer) {
     LIBRDF_FREE(data, key_buffer);
-    return 1;
+    return -1;
   }
 
        
-  if(!librdf_statement_encode_parts2(world, statement, NULL,
+  if(!librdf_statement_encode_parts2(world, statement, context_node,
                                      value_buffer, value_len, fields)) {
     LIBRDF_FREE(data, key_buffer);
     LIBRDF_FREE(data, value_buffer);
-    return 1;
+    return -1;
   }
 
 
@@ -1554,15 +1574,21 @@ librdf_storage_hashes_context_add_statement(librdf_storage* storage,
   int status;
   librdf_world* world = storage->world;
   
-  if(context->contexts_index <0) {
+  if(context->contexts_index < 0) {
     librdf_log(storage->world, 0, LIBRDF_LOG_WARN, LIBRDF_FROM_STORAGE, NULL,
                "Storage was created without context support");
     return 1;
   }
   
-  if(librdf_storage_hashes_add_remove_statement(storage, 
-                                                statement, context_node, 1))
-    return 1;
+  status = librdf_storage_hashes_context_contains_statement(storage, context_node,
+                                                           statement);
+  if(status)
+    return status < 0;
+
+  status = librdf_storage_hashes_add_remove_statement(storage, statement,
+                                                     context_node, 1);
+  if(status || !context_node)
+    return status;
 
   size = librdf_node_encode(context_node, NULL, 0);
   key.data = LIBRDF_MALLOC(char*, size);

@@ -113,6 +113,11 @@ pre
 <h2>Issues fixed</h2>
 
 <ul>
+  <li><a href="https://github.com/dajobe/librdf/issues/25">#25</a>:
+  The memory and hashes stores now ignore duplicate additions within
+  each graph.  Adding the same triple to different graphs keeps one
+  copy in each, including the default graph.  This change does not
+  remove duplicates already stored.</li>
   <li><a href="https://github.com/dajobe/librdf/issues/26">#26</a>:
   <code>rdf_init_test</code> crashed when built with
   <code>--with-threads</code>.</li>
@@ -401,10 +406,6 @@ The documentation no longer lists RDQL as supported.
   corrupt the index files.  Arrange for the application to stop writing
   and close the model normally.  <code>librdf_model_sync()</code> flushes
   pending changes but does not provide crash recovery.</li>
-  <li><a href="https://github.com/dajobe/librdf/issues/25">#25</a>:
-  The memory and hashes stores can return duplicate statements when
-  the same triple is added twice to the same named graph.  Avoid
-  repeated additions within a graph.</li>
   <li>With Rasqal 0.9.33, executing another query in the same world
   can change the value of <code>NOW()</code> between rows of an earlier
   query.  Finish reading results that use <code>NOW()</code> before
