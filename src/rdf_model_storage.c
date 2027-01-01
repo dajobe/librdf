@@ -113,8 +113,8 @@ librdf_model_storage_clone(librdf_model* old_model)
     return NULL;
 
   new_model=librdf_new_model_with_options(old_model->world, new_storage, NULL);
-  if(!new_model)
-    librdf_free_storage(new_storage);
+  /* On success the model owns its own reference. */
+  librdf_free_storage(new_storage);
 
   return new_model;
 }

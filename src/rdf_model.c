@@ -401,8 +401,9 @@ librdf_new_model_with_options(librdf_world *world,
  *
  * Copy constructor - create a new librdf_model from an existing one.
  * 
- * Creates a new model as a copy of the existing model in the same
- * storage context.
+ * Clones the underlying storage if supported.  The new model can be
+ * empty even when the original contains statements.  To share the
+ * original data, use librdf_new_model() with librdf_model_get_storage().
  * 
  * Return value: a new #librdf_model or NULL on failure
  **/
@@ -1528,6 +1529,8 @@ librdf_model_sync(librdf_model* model)
  * Note: this can only return one storage, so model implementations
  * that have multiple #librdf_storage internally may chose not to
  * implement this.
+ *
+ * The returned storage is borrowed from the model.  Do not free it.
  *
  * Return value:  #librdf_storage or NULL if this has no store
  **/
@@ -3130,8 +3133,7 @@ test_model_cloning(char const *program, librdf_world *world)
 {
   int status = 0;
   librdf_storage *storage1 = NULL;
-  librdf_storage *storage2 = NULL;
-  librdf_storage *storage3 = NULL;
+  librdf_storage *cloned_storage;
   librdf_model *model1 = NULL;
   librdf_model *model2 = NULL;
   librdf_model *model3 = NULL;
@@ -3182,7 +3184,13 @@ test_model_cloning(char const *program, librdf_world *world)
     status = 1;
     goto tidy;
   }
-  storage2 = librdf_model_get_storage(model2);
+  cloned_storage = librdf_model_get_storage(model2);
+  if(!cloned_storage || cloned_storage->usage != 1) {
+    fprintf(stderr, "%s: Expected one storage reference after cloning\n",
+            program);
+    status = 1;
+    goto tidy;
+  }
 
   /* Free original model now so we can test whether the clone is self-sufficient */
   fprintf(stderr, "%s: Freeing original model\n", program);
@@ -3195,7 +3203,6 @@ test_model_cloning(char const *program, librdf_world *world)
     status = 1;
     goto tidy;
   }
-  storage3 = librdf_model_get_storage(model3);
 
   tidy:
   fprintf(stderr, "%s: Freeing models\n", program);
@@ -3206,11 +3213,7 @@ test_model_cloning(char const *program, librdf_world *world)
   if(model1)
     librdf_free_model(model1);
   
-  fprintf(stderr, "%s: Freeing %s storages\n", program, storage_type);
-  if(storage3)
-    librdf_free_storage(storage3);
-  if(storage2)
-    librdf_free_storage(storage2);
+  fprintf(stderr, "%s: Freeing original %s storage\n", program, storage_type);
   librdf_free_storage(storage1);
 
   return status;
