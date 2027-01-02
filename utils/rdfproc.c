@@ -1129,7 +1129,7 @@ main(int argc, char *argv[])
 
        if(verbosity)
          fprintf(stderr, "%s: Total %d triples\n", program,
-                 librdf_model_size(model));
+                 librdf_model_size(tmp_model));
 
        serializer=librdf_new_serializer(world, 
                                         query_graph_serializer_syntax_name, 

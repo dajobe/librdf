@@ -1,5 +1,5 @@
 #!/bin/sh
-# Check that rdfproc accepts the query result writers it advertises.
+# Check rdfproc query result writers and graph counts.
 
 rdfproc=${RDFPROC:-./rdfproc}
 query='SELECT ("sample" AS ?result_value) WHERE {}'
@@ -31,6 +31,15 @@ check_format json '"bindings"'
 check_format table 'sample'
 check_format html '<table'
 check_format xml '<sparql'
+
+# Construct one triple from an empty input model.
+graph_query='CONSTRUCT { <urn:s> <urn:p> <urn:o> } WHERE {}'
+diagnostic=$("$rdfproc" -s memory -t '' test query sparql - "$graph_query" 2>&1 >/dev/null) ||
+  fail "CONSTRUCT failed: $diagnostic"
+case $diagnostic in
+  *"Total 1 triples"*) ;;
+  *) fail "unexpected result graph count: $diagnostic" ;;
+esac
 
 format=not-a-result-format
 if output=$("$rdfproc" -q -s memory -t '' -r "$format" test query sparql - "$query" 2>&1); then
